@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# otel-lgtm-update-check — is a newer grafana/otel-lgtm release out than the tag
+# pinned in the Quadlet, and have the components the pinned image bundles
+# (Grafana, Loki, Prometheus, Tempo, Pyroscope, OTel Collector) shipped security
+# releases since? Writes a notice for the Claude Code status line and sends one
+# desktop notification per new finding. Run daily by
+# ~/.config/systemd/user/otel-lgtm-update-check.timer.
+#
+# Notice: ${XDG_CACHE_HOME:-~/.cache}/otel-lgtm-updates/notice, one line
+# "<level>|<short text>|<detail>":
+#   security  the newest otel-lgtm bundles security fixes yours lacks: move the pin
+#   pending   a component shipped a security fix no otel-lgtm release bundles yet
+#   update    a newer otel-lgtm release, no known security content
+#   ok        nothing to report (empty texts)
+# The notice is written only after a check that fully succeeded, so its mtime is
+# the last good check. The status line calls it stale after 3 days, so a checker
+# that stopped working never reads as "all clear".
+#
+# Security content is recognised from release notes only: a CVE id, "CVEs", or
+# "[SECURITY]". A fix whose notes say none of these is missed; one whose notes
+# name no ids is counted as "+". A CVE counts as fixed by a release if a release
+# naming it is on that release's line and not newer, or on an older line and
+# published no later (lines such as Grafana 13.0/13.1/13.2 get the same fix on
+# the same day, after an earlier 13.2.x that lacks it).
+set -euo pipefail
+shopt -s inherit_errexit
+
+QUADLET=${OTEL_LGTM_QUADLET:-$HOME/.config/containers/systemd/otel-lgtm.container}
+STATE=${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates
+IMAGE=docker.io/grafana/otel-lgtm
+declare -A REPO=(
+	[grafana]=grafana/grafana
+	[loki]=grafana/loki
+	[prometheus]=prometheus/prometheus
+	[tempo]=grafana/tempo
+	[pyroscope]=grafana/pyroscope
+	[otelcol]=open-telemetry/opentelemetry-collector-releases
+)
+
+# GitHub REST API. Unauthenticated allows 60 requests an hour; a run makes 7.
+gh_api() {
+	local auth=()
+	[ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+	curl -fsSL -m 20 -H 'Accept: application/vnd.github+json' "${auth[@]}" "https://api.github.com/$1"
+}
+
+# Succeeds when version $1 is newer than $2; a leading "v" is ignored.
+newer() {
+	local a=${1#v} b=${2#v}
+	[ "$a" != "$b" ] && [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1)" = "$a" ]
+}
+
+# "<component> <version>" lines for otel-lgtm release $1: from the local image
+# when present, otherwise from that release's Dockerfile.
+bundle() {
+	local env
+	env=$(podman image inspect "$IMAGE:$1" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null) ||
+		env=$(curl -fsSL -m 20 "https://raw.githubusercontent.com/grafana/docker-otel-lgtm/v$1/docker/Dockerfile" |
+			sed -n 's/^ARG \([A-Z_]*_VERSION\)=/\1=/p')
+	printf '%s\n' "$env" | sed -n \
+		-e 's/^GRAFANA_VERSION=v\{0,1\}/grafana /p' \
+		-e 's/^LOKI_VERSION=v\{0,1\}/loki /p' \
+		-e 's/^PROMETHEUS_VERSION=v\{0,1\}/prometheus /p' \
+		-e 's/^TEMPO_VERSION=v\{0,1\}/tempo /p' \
+		-e 's/^PYROSCOPE_VERSION=v\{0,1\}/pyroscope /p' \
+		-e 's/^OPENTELEMETRY_COLLECTOR_VERSION=v\{0,1\}/otelcol /p'
+}
+
+# "<version> <published_at> <security 0|1> <CVE ids comma-separated, or ->" for
+# each stable release of GitHub repo $1 newer than version $2.
+releases_since() {
+	gh_api "repos/$1/releases?per_page=50" | jq -r '
+		.[] | select((.draft or .prerelease) | not)
+		| select(.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))
+		| (.body // "") as $b
+		| "\(.tag_name | ltrimstr("v")) \(.published_at) \(if $b | test("CVE|\\[SECURITY\\]") then 1 else 0 end) \([$b | scan("CVE-[0-9]{4}-[0-9]+")] | unique | join(",") | if . == "" then "-" else . end)"' |
+		while read -r v date sec ids; do
+			if newer "$v" "$2"; then printf '%s %s %s %s\n' "$v" "$date" "$sec" "$ids"; fi
+		done
+}
+
+# "3 CVEs", "3+ CVEs" (some fixes unnamed), or "CVE fixes" (none named)
+cve_phrase() {
+	local n=$1 plus=$2
+	if [ "$n" -eq 0 ]; then echo "CVE fixes"
+	elif [ "$n" -eq 1 ] && [ "$plus" = 0 ]; then echo "1 CVE"
+	else echo "$n$([ "$plus" = 0 ] || echo +) CVEs"; fi
+}
+
+# join SEP ITEM...: the items separated by SEP
+join() {
+	local sep=$1 out='' item
+	shift
+	for item in "$@"; do out+="${out:+$sep}$item"; done
+	printf '%s' "$out"
+}
+
+mkdir -p "$STATE"
+
+pinned=$(sed -n "s#^Image=$IMAGE:##p" "$QUADLET")
+# Not a release number (e.g. "latest"): ask the image which release it is
+if [[ ! $pinned =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	pinned=$(podman image inspect "$IMAGE:${pinned:-latest}" --format '{{range .Config.Env}}{{println .}}{{end}}' |
+		sed -n 's/^LGTM_VERSION=v\{0,1\}//p')
+fi
+[[ $pinned =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "cannot tell which otel-lgtm release $QUADLET runs" >&2; exit 1; }
+
+latest=$(gh_api repos/grafana/docker-otel-lgtm/releases/latest | jq -r '.tag_name | ltrimstr("v")')
+[[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected latest release tag: $latest" >&2; exit 1; }
+# A release only counts once its image is on Docker Hub
+if newer "$latest" "$pinned" &&
+	! curl -fsS -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$latest"; then
+	latest=$pinned
+fi
+
+declare -A have=() next=()
+lines=$(bundle "$pinned")
+while read -r c v; do if [ -n "$c" ]; then have[$c]=$v; fi; done <<<"$lines"
+[ "${#have[@]}" -gt 0 ] || { echo "no component versions found for otel-lgtm $pinned" >&2; exit 1; }
+if newer "$latest" "$pinned"; then
+	lines=$(bundle "$latest")
+	while read -r c v; do if [ -n "$c" ]; then next[$c]=$v; fi; done <<<"$lines"
+	[ "${#next[@]}" -gt 0 ] || { echo "no component versions found for otel-lgtm $latest" >&2; exit 1; }
+fi
+
+# Per CVE: fixed by moving the pin to $latest, or not in any otel-lgtm release yet
+declare -A fixed_ids=() pend_ids=() fixed_named=() pend_named=() fixed_plus=() pend_plus=() pend_ver=()
+keys=()
+for c in $(printf '%s\n' "${!have[@]}" | sort); do
+	[ -n "${REPO[$c]:-}" ] || continue
+	rel=$(releases_since "${REPO[$c]}" "${have[$c]}")
+	target=${next[$c]:-} target_date=
+	if [ -n "$target" ]; then target_date=$(awk -v t="$target" '$1 == t {print $2}' <<<"$rel"); fi
+	while read -r v date sec ids; do
+		if [ -z "$v" ] || [ "$sec" != 1 ]; then continue; fi
+		in_target=0
+		if [ -n "$target" ] && ! newer "$v" "$target"; then
+			if [ "${v%.*}" = "${target%.*}" ] || [ -z "$target_date" ] || [[ ! $date > $target_date ]]; then in_target=1; fi
+		fi
+		if [ "$ids" = - ]; then
+			if [ "$in_target" = 1 ]; then fixed_plus[$c]=1; keys+=("fixed:$latest:$c:$v")
+			else pend_plus[$c]=1; keys+=("pending:$c:$v"); fi
+		else
+			IFS=, read -ra cves <<<"$ids"
+			for id in "${cves[@]}"; do
+				if [ "$in_target" = 1 ]; then fixed_ids[$id]=$c; else pend_ids[$id]=$c; fi
+			done
+		fi
+		if [ "$in_target" = 0 ] && { [ -z "${pend_ver[$c]:-}" ] || newer "$v" "${pend_ver[$c]}"; }; then pend_ver[$c]=$v; fi
+	done <<<"$rel"
+done
+# An id named by any release the target contains is fixed, whatever else names it
+for id in "${!pend_ids[@]}"; do if [ -n "${fixed_ids[$id]:-}" ]; then unset "pend_ids[$id]"; fi; done
+for id in "${!fixed_ids[@]}"; do c=${fixed_ids[$id]}; fixed_named[$c]=$((${fixed_named[$c]:-0} + 1)); keys+=("fixed:$latest:$id"); done
+for id in "${!pend_ids[@]}"; do c=${pend_ids[$id]}; pend_named[$c]=$((${pend_named[$c]:-0} + 1)); keys+=("pending:$id"); done
+# A component with only already-fixed ids is not pending
+for c in "${!pend_ver[@]}"; do
+	if [ -z "${pend_named[$c]:-}" ] && [ -z "${pend_plus[$c]:-}" ]; then unset "pend_ver[$c]"; fi
+done
+
+level=ok short=() detail=()
+fixed_comps=$(printf '%s\n' "${!fixed_named[@]}" "${!fixed_plus[@]}" | sed '/^$/d' | sort -u)
+if [ -n "$fixed_comps" ]; then
+	level=security
+	plus=0; if [ "${#fixed_plus[@]}" -gt 0 ]; then plus=1; fi
+	short+=("lgtm $latest fixes $(cve_phrase "${#fixed_ids[@]}" "$plus")")
+	items=()
+	for c in $fixed_comps; do items+=("$c ${next[$c]} ($(cve_phrase "${fixed_named[$c]:-0}" "${fixed_plus[$c]:-0}"))"); done
+	detail+=("otel-lgtm $latest (you run $pinned) fixes: $(join ', ' "${items[@]}")")
+elif newer "$latest" "$pinned"; then
+	level=update
+	short+=("lgtm $latest available")
+	detail+=("otel-lgtm $latest is out (you run $pinned)")
+	keys+=("lgtm:$latest")
+fi
+if [ "${#pend_ver[@]}" -gt 0 ]; then
+	plus=0; if [ "${#pend_plus[@]}" -gt 0 ]; then plus=1; fi
+	comps=$(printf '%s\n' "${!pend_ver[@]}" | sort)
+	# A security notice is never dropped from the status line, so it keeps to
+	# the one action (move the pin); what is still pending goes in the detail
+	if [ "$level" != security ]; then
+		level=pending
+		short+=("$(cve_phrase "${#pend_ids[@]}" "$plus") pending ($(join ', ' $comps))")
+	fi
+	items=()
+	for c in $comps; do items+=("$c ${pend_ver[$c]} ($(cve_phrase "${pend_named[$c]:-0}" "${pend_plus[$c]:-0}"))"); done
+	detail+=("not in any otel-lgtm release yet: $(join ', ' "${items[@]}")")
+fi
+short_text=$(join ' · ' "${short[@]}")
+detail_text=$(join '; ' "${detail[@]}")
+
+printf '%s|%s|%s\n' "$level" "$short_text" "$detail_text" >"$STATE/notice.tmp"
+mv -f "$STATE/notice.tmp" "$STATE/notice"
+echo "otel-lgtm pinned $pinned, latest $latest: $level${detail_text:+ — $detail_text}"
+
+# One desktop notification per new finding; the status line shows it regardless
+touch "$STATE/notified"
+new=()
+for k in "${keys[@]}"; do grep -qxF "$k" "$STATE/notified" || new+=("$k"); done
+if [ "${#new[@]}" -gt 0 ]; then
+	urgency=normal
+	if [ "$level" = security ]; then urgency=critical; fi
+	body=$detail_text
+	case $level in
+	security | update) body+=$'\n'"Update: otel-lgtm-update $latest (pulls, backs up, restarts with a ~15 s gap, verifies; --dry-run to preview)" ;;
+	pending) body+=$'\n'"Nothing to do yet: this turns red when an otel-lgtm release includes the fix." ;;
+	esac
+	if notify-send -a "otel-lgtm update check" -u "$urgency" "otel-lgtm: $short_text" "$body" 2>/dev/null; then
+		printf '%s\n' "${new[@]}" >>"$STATE/notified"
+	else
+		echo "desktop notification failed; will retry next run" >&2
+	fi
+fi

@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# otel-lgtm-update — move the telemetry stack (Quadlet otel-lgtm.container) to
+# another grafana/otel-lgtm release, the way the first update was done by hand
+# on 2026-09-23:
+#   1. pull the new image while the old one keeps running (a restart that has
+#      to download first leaves Claude Code nowhere to send events for minutes)
+#   2. check the new image still honours what this setup relies on:
+#      PROMETHEUS_EXTRA_ARGS, and the prometheus/loki datasource uids that the
+#      dashboard and the status line query
+#   3. back up Grafana, Prometheus, Loki and Tempo data; not Pyroscope's profiles,
+#      and not grafana/plugins: Grafana 13.2 copies its bundled plugins there at
+#      startup (567 MB of binaries next to ~1 MB of dashboards and settings)
+#   4. tag the running image for rollback and re-pin the Quadlet (file backed up)
+#   5. reload and restart: about 10-15 s with no OTLP receiver
+#   6. verify release, Prometheus features, data and dashboards, then refresh the
+#      update notice so the status line stops asking
+# Refuses downgrades (Grafana cannot run on a database a newer Grafana migrated;
+# restore a backup instead) and prints how to roll back.
+#
+# Usage: otel-lgtm-update [--dry-run] [--yes] VERSION     e.g. otel-lgtm-update 0.34.0
+#   --dry-run  run the read-only checks, print the changing steps, change nothing
+#   --yes      do not ask before restarting
+set -Eeuo pipefail
+shopt -s inherit_errexit
+
+QUADLET=${OTEL_LGTM_QUADLET:-$HOME/.config/containers/systemd/otel-lgtm.container}
+BACKUPS=${OTEL_LGTM_BACKUPS:-$HOME/.local/share/otel-lgtm-backups}
+IMAGE=docker.io/grafana/otel-lgtm
+UNIT=otel-lgtm.service
+VOLUME=lgtm-data
+G=http://127.0.0.1:3000
+PROXY=$G/api/datasources/proxy/uid
+
+dry=0 yes=0 version=
+for a in "$@"; do
+	case $a in
+	-n | --dry-run) dry=1 ;;
+	-y | --yes) yes=1 ;;
+	-h | --help)
+		sed -n '2,/^set -Eeuo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+		exit 0
+		;;
+	-*) echo "unknown option: $a" >&2; exit 2 ;;
+	*) version=${a#v} ;;
+	esac
+done
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: otel-lgtm-update [--dry-run] [--yes] VERSION   (e.g. 0.34.0)" >&2; exit 2; }
+
+say() { printf '\n== %s\n' "$*"; }
+# A failure after the stack changed must say how to undo it; exit does not fire ERR
+die() {
+	echo "ERROR: $*" >&2
+	if [ "${changed:-0}" = 1 ]; then rollback_help >&2; fi
+	exit 1
+}
+# Succeeds when version $1 is newer than $2
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }
+prom() { curl -fsS -m 10 --get "$PROXY/prometheus/api/v1/query" --data-urlencode "query=$1" | jq -r '.data.result[0].value[1] // "0"'; }
+loki_today() {
+	local n=$(($(date +%s) - $(date -d 'today 00:00' +%s)))
+	curl -fsS -m 10 --get "$PROXY/loki/loki/api/v1/query" \
+		--data-urlencode "query=sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [${n}s]))" |
+		jq -r '(.data.result[0].value[1] // "0") | tonumber | . * 100 | round / 100'
+}
+dashboards() { curl -fsS -m 10 "$G/api/search?type=dash-db" | jq 'length'; }
+
+changed=0 qbak='' backup='' rollback='' mnt=''
+rollback_help() {
+	echo
+	echo "To roll back:"
+	if [ -n "$qbak" ]; then echo "  cp -p '$qbak' '$QUADLET'"; else echo "  (the Quadlet was not changed)"; fi
+	echo "  systemctl --user daemon-reload && systemctl --user restart $UNIT"
+	echo "  the previous image is kept as $rollback"
+	if [ -n "$backup" ]; then
+		echo "If data was damaged, stop the service first, then:"
+		echo "  podman unshare tar -C '$mnt' -xzf '$backup'"
+		echo "  podman unshare rm -rf '$mnt/grafana/plugins'   (Grafana re-copies the plugins its version bundles)"
+	fi
+}
+trap 'if [ "$changed" = 1 ]; then echo "FAILED after the stack was changed." >&2; rollback_help >&2; fi' ERR
+
+say "Pre-flight"
+[ "$(grep -c "^Image=$IMAGE:" "$QUADLET")" = 1 ] || die "expected exactly one 'Image=$IMAGE:…' line in $QUADLET"
+old_tag=$(sed -n "s#^Image=$IMAGE:##p" "$QUADLET")
+old=$old_tag
+if [[ ! $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	old=$(podman image inspect "$IMAGE:$old_tag" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
+		sed -n 's/^LGTM_VERSION=v\{0,1\}//p') || true
+fi
+old=${old:-$old_tag}
+echo "   pinned: $old_tag (release $old)  ->  $version"
+if [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$old" "$version"; then
+	die "refusing to downgrade $old -> $version: Grafana cannot run on a database a newer Grafana migrated; restore a backup instead"
+fi
+curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
+	die "no image $IMAGE:$version on Docker Hub"
+sessions=$(pgrep -fc '(^|/)claude( |$)' || true)
+echo "   running Claude Code processes: $sessions (whatever they send during the restart is lost)"
+before_sessions=$(prom 'count(count by (session_id) (max_over_time(claude_code_cost_usage_USD_total[14d])))' 2>/dev/null) || before_sessions=''
+before_dash=$(dashboards 2>/dev/null) || before_dash=''
+before_loki=$(loki_today 2>/dev/null) || before_loki=''
+echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}"
+if [ "$dry" = 0 ] && [ "$yes" = 0 ]; then
+	read -r -p "   Update now? [y/N] " ans || ans=''
+	[[ $ans =~ ^[Yy] ]] || { echo "   nothing changed"; exit 1; }
+fi
+
+say "1/6 Pull $IMAGE:$version (the running stack is untouched)"
+if [ "$dry" = 1 ]; then echo "   [dry-run] podman pull $IMAGE:$version"; else
+	podman pull -q "$IMAGE:$version" >/dev/null || die "pull failed; nothing changed"
+	echo "   pulled"
+fi
+
+say "2/6 Check the new image honours what this setup relies on"
+if [ "$dry" = 1 ]; then
+	echo "   [dry-run] PROMETHEUS_EXTRA_ARGS still read; datasource uids prometheus and loki still provisioned"
+else
+	if grep -q '^Environment=PROMETHEUS_EXTRA_ARGS=' "$QUADLET"; then
+		podman run --rm --entrypoint cat "$IMAGE:$version" /otel-lgtm/run-prometheus.sh | grep -q PROMETHEUS_EXTRA_ARGS ||
+			die "the new image ignores PROMETHEUS_EXTRA_ARGS, which the Quadlet sets; nothing changed"
+		echo "   PROMETHEUS_EXTRA_ARGS: still passed to Prometheus"
+	fi
+	uids=$(podman run --rm --entrypoint sh "$IMAGE:$version" -c 'cat /otel-lgtm/grafana/conf/provisioning/datasources/*.yaml' |
+		sed -n 's/^ *uid: *//p' | sort -u | paste -sd' ' -)
+	for u in prometheus loki; do
+		[[ " $uids " == *" $u "* ]] || die "the new image provisions no Grafana datasource uid '$u' (the dashboard and status line use it); nothing changed"
+	done
+	echo "   datasource uids: $uids"
+fi
+
+say "3/6 Back up Grafana, Prometheus, Loki and Tempo data"
+mnt=$(podman volume inspect "$VOLUME" --format '{{.Mountpoint}}')
+stamp=$(date +%F-%H%M%S)
+dirs=()
+for d in grafana prometheus loki tempo; do if [ -e "$mnt/$d" ]; then dirs+=("$d"); fi; done
+if [ "$dry" = 1 ]; then
+	echo "   [dry-run] podman unshare tar -C $mnt --exclude=grafana/plugins -czf $BACKUPS/$VOLUME-v$old-$stamp.tar.gz ${dirs[*]}"
+else
+	backup=$BACKUPS/$VOLUME-v$old-$stamp.tar.gz
+	mkdir -p "$BACKUPS"
+	rc=0
+	podman unshare tar -C "$mnt" --warning=no-file-changed --exclude=grafana/plugins -czf "$backup" "${dirs[@]}" || rc=$?
+	[ "$rc" -le 1 ] || die "backup failed (tar exit $rc); nothing changed"
+	echo "   $(du -h "$backup" | cut -f1)  $backup"
+fi
+
+say "4/6 Tag the running image for rollback, re-pin the Quadlet"
+rollback=localhost/otel-lgtm:rollback-v$old
+if [ "$dry" = 1 ]; then
+	echo "   [dry-run] podman tag $IMAGE:$old_tag $rollback"
+	[ "$old_tag" = "$version" ] || echo "   [dry-run] back up $QUADLET, set Image=$IMAGE:$version"
+else
+	podman tag "$IMAGE:$old_tag" "$rollback" || die "could not tag the running image for rollback; nothing changed"
+	echo "   previous image kept as $rollback"
+	if [ "$old_tag" = "$version" ]; then
+		echo "   already pinned to $version: re-applying (restart and verify only)"
+	else
+		qbak=$QUADLET.bak-$stamp
+		cp -p "$QUADLET" "$qbak"
+		changed=1
+		sed -i "s#^Image=$IMAGE:.*#Image=$IMAGE:$version#" "$QUADLET"
+		/usr/libexec/podman/quadlet -dryrun -user 2>/dev/null | grep -q "$IMAGE:$version" || {
+			cp -p "$qbak" "$QUADLET"
+			changed=0
+			die "quadlet rejects the edited file; restored $QUADLET"
+		}
+		echo "   $QUADLET now pins $version (was $old_tag; copy at $qbak)"
+	fi
+fi
+
+say "5/6 Reload and restart (Claude Code has nowhere to send events until the collector is back)"
+if [ "$dry" = 1 ]; then
+	echo "   [dry-run] systemctl --user daemon-reload && systemctl --user restart $UNIT"
+else
+	changed=1
+	t0=$(date +%s.%N)
+	systemctl --user daemon-reload
+	systemctl --user restart "$UNIT"
+	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null http://127.0.0.1:4318/v1/logs
+	echo "   collector receiving again after $(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN {printf "%.1f", b - a}') s"
+fi
+
+say "6/6 Verify"
+if [ "$dry" = 1 ]; then
+	echo "   [dry-run] readiness, running release, Prometheus features, data and dashboards; refresh the update notice"
+	exit 0
+fi
+for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo"; do
+	curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
+done
+running=$(podman exec otel-lgtm printenv LGTM_VERSION)
+[ "${running#v}" = "$version" ] || die "the container runs $running, not $version"
+echo "   running $running: $(podman exec otel-lgtm env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
+want=$(sed -n 's/^Environment=PROMETHEUS_EXTRA_ARGS=//p' "$QUADLET" | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
+features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
+for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
+echo "   Prometheus features: $features"
+after_sessions=$(prom 'count(count by (session_id) (max_over_time(claude_code_cost_usage_USD_total[14d])))')
+after_dash=$(dashboards)
+after_loki=$(loki_today)
+[ -z "$before_sessions" ] || [ "$after_sessions" -ge "$before_sessions" ] || die "Prometheus lost data: $before_sessions sessions before, $after_sessions after"
+[ -z "$before_dash" ] || [ "$after_dash" -ge "$before_dash" ] || die "Grafana lost dashboards: $before_dash before, $after_dash after"
+[ -z "$before_loki" ] || awk -v a="$after_loki" -v b="$before_loki" 'BEGIN {exit !(a >= b)}' || die "Loki lost data: today \$$before_loki before, \$$after_loki after"
+echo "   data: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?})"
+if systemctl --user start otel-lgtm-update-check.service 2>/dev/null; then
+	echo "   update notice refreshed: $(cut -d'|' -f1,2 "${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice" 2>/dev/null)"
+else
+	echo "   update check failed; the daily timer will retry"
+fi
+echo
+echo "Done: otel-lgtm $version is running."
+rollback_help
