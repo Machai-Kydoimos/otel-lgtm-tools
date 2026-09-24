@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # otel-lgtm-update-check — is a newer grafana/otel-lgtm release out than the tag
 # pinned in the Quadlet, and have the components the pinned image bundles
-# (Grafana, Loki, Prometheus, Tempo, Pyroscope, OTel Collector) shipped security
-# releases since? Writes a notice for the Claude Code status line and sends one
-# desktop notification per new finding. Run daily by
+# (Grafana, Loki, Prometheus, Tempo, Pyroscope) shipped security releases since?
+# Writes a notice for the Claude Code status line and sends one desktop
+# notification per new finding. Run daily by
 # ~/.config/systemd/user/otel-lgtm-update-check.timer.
 #
 # Notice: ${XDG_CACHE_HOME:-~/.cache}/otel-lgtm-updates/notice, one line
@@ -16,12 +16,24 @@
 # the last good check. The status line calls it stale after 3 days, so a checker
 # that stopped working never reads as "all clear".
 #
-# Security content is recognised from release notes only: a CVE id, "CVEs", or
-# "[SECURITY]". A fix whose notes say none of these is missed; one whose notes
-# name no ids is counted as "+". A CVE counts as fixed by a release if a release
-# naming it is on that release's line and not newer, or on an older line and
-# published no later (lines such as Grafana 13.0/13.1/13.2 get the same fix on
-# the same day, after an earlier 13.2.x that lacks it).
+# Security content is recognised from release notes only: a CVE id, "CVEs",
+# "[SECURITY]", or on any line and in any case "[security]", a heading that says
+# security, "patch(security)", "security fix(es)/update(s)/bump(s)", "security
+# deps" or a GHSA id (Tempo, Pyroscope and older Loki notes mark fixes only these
+# ways). Grafana's vX.Y.Z+security-NN releases count too: some fixes ship only
+# there (ten CVEs on 2026-05-12). A fix whose notes say none of these is missed;
+# one whose notes name no ids is counted as "+". Ids are booked per component: a
+# CVE in a shared Go module that Loki's new release fixes is still pending for a
+# Tempo that lacks it. A CVE counts as fixed by a release if a release naming it
+# is on that release's line and not newer, or on an older line and published no
+# later (lines such as Grafana 13.0/13.1/13.2 get the same fix on the same day,
+# after an earlier 13.2.x that lacks it). Not knowing which lines a CVE affects
+# leaves two edges: a fix shipped only on a line older than yours is ignored, and
+# an id that only older lines name shows as pending for a newer one.
+#
+# The OTel Collector is not checked: opentelemetry-collector-releases' notes only
+# link to the core and contrib changelogs, which rarely name CVEs, and listing its
+# releases costs ~25 MB (748 assets each) for nothing.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -34,10 +46,9 @@ declare -A REPO=(
 	[prometheus]=prometheus/prometheus
 	[tempo]=grafana/tempo
 	[pyroscope]=grafana/pyroscope
-	[otelcol]=open-telemetry/opentelemetry-collector-releases
 )
 
-# GitHub REST API. Unauthenticated allows 60 requests an hour; a run makes 7.
+# GitHub REST API. Unauthenticated allows 60 requests an hour; a run makes 6.
 gh_api() {
 	local auth=()
 	[ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
@@ -62,18 +73,19 @@ bundle() {
 		-e 's/^LOKI_VERSION=v\{0,1\}/loki /p' \
 		-e 's/^PROMETHEUS_VERSION=v\{0,1\}/prometheus /p' \
 		-e 's/^TEMPO_VERSION=v\{0,1\}/tempo /p' \
-		-e 's/^PYROSCOPE_VERSION=v\{0,1\}/pyroscope /p' \
-		-e 's/^OPENTELEMETRY_COLLECTOR_VERSION=v\{0,1\}/otelcol /p'
+		-e 's/^PYROSCOPE_VERSION=v\{0,1\}/pyroscope /p'
 }
 
 # "<version> <published_at> <security 0|1> <CVE ids comma-separated, or ->" for
-# each stable release of GitHub repo $1 newer than version $2.
+# each stable release of GitHub repo $1 newer than version $2, Grafana's
+# +security-NN builds included (sort -V puts 13.0.1+security-01 before 13.0.2).
 releases_since() {
 	gh_api "repos/$1/releases?per_page=50" | jq -r '
 		.[] | select((.draft or .prerelease) | not)
-		| select(.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))
+		| select(.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\+security-[0-9]+)?$"))
 		| (.body // "") as $b
-		| "\(.tag_name | ltrimstr("v")) \(.published_at) \(if $b | test("CVE|\\[SECURITY\\]") then 1 else 0 end) \([$b | scan("CVE-[0-9]{4}-[0-9]+")] | unique | join(",") | if . == "" then "-" else . end)"' |
+		| ($b | test("CVE|\\[SECURITY\\]") or any(splits("\n"); test("\\[security\\]|^#+ .*security|patch\\(security\\)|security (fix|fixes|update|updates|bump|bumps)\\b|security deps|GHSA-"; "i"))) as $sec
+		| "\(.tag_name | ltrimstr("v")) \(.published_at) \(if $sec then 1 else 0 end) \([$b | scan("CVE-[0-9]{4}-[0-9]+")] | unique | join(",") | if . == "" then "-" else . end)"' |
 		while read -r v date sec ids; do
 			if newer "$v" "$2"; then printf '%s %s %s %s\n' "$v" "$date" "$sec" "$ids"; fi
 		done
@@ -86,6 +98,9 @@ cve_phrase() {
 	elif [ "$n" -eq 1 ] && [ "$plus" = 0 ]; then echo "1 CVE"
 	else echo "$n$([ "$plus" = 0 ] || echo +) CVEs"; fi
 }
+
+# count_ids KEY...: how many distinct CVE ids the "component:id" keys name
+count_ids() { printf '%s\n' "$@" | awk -F: 'NF > 1 && !seen[$2]++ {n++} END {print n + 0}'; }
 
 # join SEP ITEM...: the items separated by SEP
 join() {
@@ -107,10 +122,15 @@ fi
 
 latest=$(gh_api repos/grafana/docker-otel-lgtm/releases/latest | jq -r '.tag_name | ltrimstr("v")')
 [[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected latest release tag: $latest" >&2; exit 1; }
-# A release only counts once its image is on Docker Hub
-if newer "$latest" "$pinned" &&
-	! curl -fsS -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$latest"; then
-	latest=$pinned
+# A release only counts once its image is on Docker Hub. Any answer but the tag or
+# "no such tag" fails the run: read as "not yet", an outage would hide the release.
+if newer "$latest" "$pinned"; then
+	hub=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$latest")
+	case $hub in
+	200) ;;
+	404) latest=$pinned ;;
+	*) echo "Docker Hub answered HTTP $hub for otel-lgtm $latest" >&2; exit 1 ;;
+	esac
 fi
 
 declare -A have=() next=()
@@ -123,12 +143,27 @@ if newer "$latest" "$pinned"; then
 	[ "${#next[@]}" -gt 0 ] || { echo "no component versions found for otel-lgtm $latest" >&2; exit 1; }
 fi
 
-# Per CVE: fixed by moving the pin to $latest, or not in any otel-lgtm release yet
+# Every component's release list at once: the calls are most of a run's time
+fetched=$(mktemp -d)
+trap 'rm -rf "$fetched"' EXIT
+components=$(printf '%s\n' "${!have[@]}" | sort)
+pids=()
+for c in $components; do
+	if [ -n "${REPO[$c]:-}" ]; then
+		releases_since "${REPO[$c]}" "${have[$c]}" >"$fetched/$c" &
+		pids+=("$!")
+	fi
+done
+for p in "${pids[@]}"; do wait "$p"; done
+
+# Per CVE and component: fixed by moving the pin to $latest, or not in any
+# otel-lgtm release yet. Keyed "component:id": components share Go modules, and
+# one component's fix is not another's.
 declare -A fixed_ids=() pend_ids=() fixed_named=() pend_named=() fixed_plus=() pend_plus=() pend_ver=()
 keys=()
-for c in $(printf '%s\n' "${!have[@]}" | sort); do
+for c in $components; do
 	[ -n "${REPO[$c]:-}" ] || continue
-	rel=$(releases_since "${REPO[$c]}" "${have[$c]}")
+	rel=$(<"$fetched/$c")
 	target=${next[$c]:-} target_date=
 	if [ -n "$target" ]; then target_date=$(awk -v t="$target" '$1 == t {print $2}' <<<"$rel"); fi
 	while read -r v date sec ids; do
@@ -143,16 +178,17 @@ for c in $(printf '%s\n' "${!have[@]}" | sort); do
 		else
 			IFS=, read -ra cves <<<"$ids"
 			for id in "${cves[@]}"; do
-				if [ "$in_target" = 1 ]; then fixed_ids[$id]=$c; else pend_ids[$id]=$c; fi
+				if [ "$in_target" = 1 ]; then fixed_ids[$c:$id]=1; else pend_ids[$c:$id]=1; fi
 			done
 		fi
 		if [ "$in_target" = 0 ] && { [ -z "${pend_ver[$c]:-}" ] || newer "$v" "${pend_ver[$c]}"; }; then pend_ver[$c]=$v; fi
 	done <<<"$rel"
 done
-# An id named by any release the target contains is fixed, whatever else names it
-for id in "${!pend_ids[@]}"; do if [ -n "${fixed_ids[$id]:-}" ]; then unset "pend_ids[$id]"; fi; done
-for id in "${!fixed_ids[@]}"; do c=${fixed_ids[$id]}; fixed_named[$c]=$((${fixed_named[$c]:-0} + 1)); keys+=("fixed:$latest:$id"); done
-for id in "${!pend_ids[@]}"; do c=${pend_ids[$id]}; pend_named[$c]=$((${pend_named[$c]:-0} + 1)); keys+=("pending:$id"); done
+# An id named by any release the target contains is fixed for that component,
+# whatever else names it
+for k in "${!pend_ids[@]}"; do if [ -n "${fixed_ids[$k]:-}" ]; then unset "pend_ids[$k]"; fi; done
+for k in "${!fixed_ids[@]}"; do c=${k%%:*}; fixed_named[$c]=$((${fixed_named[$c]:-0} + 1)); keys+=("fixed:$latest:$k"); done
+for k in "${!pend_ids[@]}"; do c=${k%%:*}; pend_named[$c]=$((${pend_named[$c]:-0} + 1)); keys+=("pending:$k"); done
 # A component with only already-fixed ids is not pending
 for c in "${!pend_ver[@]}"; do
 	if [ -z "${pend_named[$c]:-}" ] && [ -z "${pend_plus[$c]:-}" ]; then unset "pend_ver[$c]"; fi
@@ -163,7 +199,7 @@ fixed_comps=$(printf '%s\n' "${!fixed_named[@]}" "${!fixed_plus[@]}" | sed '/^$/
 if [ -n "$fixed_comps" ]; then
 	level=security
 	plus=0; if [ "${#fixed_plus[@]}" -gt 0 ]; then plus=1; fi
-	short+=("lgtm $latest fixes $(cve_phrase "${#fixed_ids[@]}" "$plus")")
+	short+=("lgtm $latest fixes $(cve_phrase "$(count_ids "${!fixed_ids[@]}")" "$plus")")
 	items=()
 	for c in $fixed_comps; do items+=("$c ${next[$c]} ($(cve_phrase "${fixed_named[$c]:-0}" "${fixed_plus[$c]:-0}"))"); done
 	detail+=("otel-lgtm $latest (you run $pinned) fixes: $(join ', ' "${items[@]}")")
@@ -180,7 +216,7 @@ if [ "${#pend_ver[@]}" -gt 0 ]; then
 	# the one action (move the pin); what is still pending goes in the detail
 	if [ "$level" != security ]; then
 		level=pending
-		short+=("$(cve_phrase "${#pend_ids[@]}" "$plus") pending ($(join ', ' $comps))")
+		short+=("$(cve_phrase "$(count_ids "${!pend_ids[@]}")" "$plus") pending ($(join ', ' $comps))")
 	fi
 	items=()
 	for c in $comps; do items+=("$c ${pend_ver[$c]} ($(cve_phrase "${pend_named[$c]:-0}" "${pend_plus[$c]:-0}"))"); done
