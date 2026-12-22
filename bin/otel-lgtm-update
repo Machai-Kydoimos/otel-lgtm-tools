@@ -5,10 +5,12 @@
 #   1. pull the new image while the old one keeps running (a restart that has
 #      to download first leaves Claude Code nowhere to send events for minutes)
 #   2. check the new image still honours what this setup relies on:
-#      PROMETHEUS_EXTRA_ARGS, and the prometheus/loki datasource uids that the
-#      dashboard and the status line query. A dry run that has not pulled the
-#      image reads the two files from the release's source on GitHub instead,
-#      which the image copies them from
+#      PROMETHEUS_EXTRA_ARGS; TEMPO_EXTRA_ARGS, whose flags the new Tempo must
+#      accept too (it exits on one it does not know, and the image then stops the
+#      whole stack); and the datasource uids that the dashboard, the status line
+#      and step 6 query. A dry run that has not pulled the image reads the files
+#      from the release's source on GitHub instead, which the image copies them
+#      from, and cannot try Tempo's flags
 #   3. back up Grafana, Prometheus, Loki and Tempo data; not Pyroscope's profiles,
 #      and not grafana/plugins: Grafana 13.2 copies its bundled plugins there at
 #      startup (567 MB of binaries next to ~1 MB of dashboards and settings).
@@ -16,9 +18,10 @@
 #      an SQLite snapshot, which is the copy a rollback restores
 #   4. tag the running image for rollback and re-pin the Quadlet (file backed up)
 #   5. reload and restart: about 10-15 s with no OTLP receiver
-#   6. verify release, Prometheus features, data and dashboards, then refresh the
-#      update notice so the status line stops asking. The data queries run at the
-#      baseline's moment both times, so before and after cover the same window
+#   6. verify release, Prometheus features, Tempo's retention, data and dashboards,
+#      then refresh the update notice so the status line stops asking. The data
+#      queries run at the baseline's moment both times, so before and after cover
+#      the same window
 #   7. prune what a rollback no longer needs: otel-lgtm release images other than
 #      the new and the previous one, removed by name with podman rmi, which
 #      deletes an image once no name is left (podman untag given one name strips
@@ -68,6 +71,30 @@ die() {
 }
 # Succeeds when version $1 is newer than $2
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }
+# The command systemd will run for $UNIT, as quadlet makes it of the Quadlet and its
+# drop-ins; from the folder of OTEL_LGTM_QUADLET when that is set
+run_command() {
+	local units
+	units=$(QUADLET_UNIT_DIRS=${OTEL_LGTM_QUADLET:+$(dirname "$QUADLET")} /usr/libexec/podman/quadlet -dryrun -user 2>/dev/null) || true
+	sed -n "/^---$UNIT---\$/,/^---/{/^ExecStart=/p}" <<<"$units"
+}
+# The value of the container's variable $1 in that command, so one that is quoted or
+# set in a drop-in counts too; empty when it is not set. Quadlet writes a space in a
+# value as \x20
+setting() {
+	local value
+	value=$(grep -oP -- "--env \K(\"$1=[^\"]*\"|$1=\S*)" <<<"$run_line" | tail -n1) || return 0
+	value=${value#\"} value=${value%\"}
+	printf '%b' "${value#"$1="}"
+}
+# A Go duration in seconds, so that 8760h equals the 8760h0m0s that Tempo reports
+seconds() {
+	awk -v d="$1" 'BEGIN {
+		n["h"] = 3600; n["m"] = 60; n["s"] = 1
+		while (match(d, /^[0-9.]+[hms]/)) {t += substr(d, 1, RLENGTH - 1) * n[substr(d, RLENGTH, 1)]; d = substr(d, RLENGTH + 1)}
+		print (d == "" ? t : "not a duration: " d)
+	}'
+}
 # The data checks are evaluated at $asof, the baseline's moment, before and after:
 # evaluated at "now" twice, a 14-day window loses whatever ages out in between,
 # and "today" starts again at midnight
@@ -169,6 +196,9 @@ echo "   pinned: $old_tag (release $old)  ->  $version"
 if [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$old" "$version"; then
 	die "refusing to downgrade $old -> $version: Grafana cannot run on a database a newer Grafana migrated; restore a backup instead"
 fi
+run_line=$(run_command)
+[ -n "$run_line" ] || die "quadlet makes no $UNIT of $QUADLET"
+tempo_args=$(setting TEMPO_EXTRA_ARGS)
 curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
 	die "no image $IMAGE:$version on Docker Hub"
 command -v sqlite3 >/dev/null || die "sqlite3 is needed to snapshot Grafana's database (dnf install sqlite)"
@@ -198,25 +228,47 @@ if podman image exists "$IMAGE:$version"; then
 	from="the image"
 	prom_sh=$(podman run --rm --entrypoint cat "$IMAGE:$version" /otel-lgtm/run-prometheus.sh) ||
 		die "cannot read /otel-lgtm/run-prometheus.sh from the new image; nothing changed"
+	tempo_sh=$(podman run --rm --entrypoint cat "$IMAGE:$version" /otel-lgtm/run-tempo.sh) ||
+		die "cannot read /otel-lgtm/run-tempo.sh from the new image; nothing changed"
 	datasources=$(podman run --rm --entrypoint sh "$IMAGE:$version" -c 'cat /otel-lgtm/grafana/conf/provisioning/datasources/*.yaml') ||
 		die "cannot read the new image's Grafana datasource provisioning; nothing changed"
 else # a dry run: step 1 has pulled it otherwise
 	from="the v$version source on GitHub"
 	src=https://raw.githubusercontent.com/grafana/docker-otel-lgtm/v$version/docker
-	prom_sh=$(curl -fsSL -m 20 "$src/run-prometheus.sh") && datasources=$(curl -fsSL -m 20 "$src/grafana-datasources.yaml") ||
+	prom_sh=$(curl -fsSL -m 20 "$src/run-prometheus.sh") && tempo_sh=$(curl -fsSL -m 20 "$src/run-tempo.sh") &&
+		datasources=$(curl -fsSL -m 20 "$src/grafana-datasources.yaml") ||
 		from=''
 fi
 if [ -z "$from" ]; then
 	echo "   [dry-run] could not read the v$version source on GitHub, so not checked; the update checks the image"
 else
-	if grep -q '^Environment=PROMETHEUS_EXTRA_ARGS=' "$QUADLET"; then
+	if [ -n "$(setting PROMETHEUS_EXTRA_ARGS)" ]; then
 		grep -q PROMETHEUS_EXTRA_ARGS <<<"$prom_sh" ||
 			die "the new image ignores PROMETHEUS_EXTRA_ARGS, which the Quadlet sets; nothing changed"
 		echo "   PROMETHEUS_EXTRA_ARGS: still passed to Prometheus"
 	fi
+	if [ -n "$tempo_args" ]; then
+		grep -q TEMPO_EXTRA_ARGS <<<"$tempo_sh" ||
+			die "the new image ignores TEMPO_EXTRA_ARGS, which the Quadlet sets; nothing changed"
+		echo "   TEMPO_EXTRA_ARGS: still passed to Tempo ($tempo_args)"
+		if [ "$from" = "the image" ]; then
+			# -version comes last: Tempo reads all its flags first and exits with 2 on one
+			# it refuses. Split as run-tempo.sh does
+			read -ra tempo_flags <<<"$tempo_args"
+			rc=0
+			said=$(podman run --rm --network none --entrypoint /otel-lgtm/tempo/tempo "$IMAGE:$version" "${tempo_flags[@]}" -version 2>&1) || rc=$?
+			case $rc in
+			0) echo "   the new Tempo accepts it" ;;
+			2) die "the new Tempo refuses TEMPO_EXTRA_ARGS: ${said%%$'\n'*}; nothing changed" ;;
+			*) echo "   could not try it on the new Tempo (exit $rc: ${said%%$'\n'*})" ;;
+			esac
+		else
+			echo "   [dry-run] the update also tries it on the new Tempo"
+		fi
+	fi
 	uids=$(sed -n 's/^ *uid: *//p' <<<"$datasources" | sort -u | paste -sd' ' -)
-	for u in prometheus loki; do
-		[[ " $uids " == *" $u "* ]] || die "the new image provisions no Grafana datasource uid '$u' (the dashboard and status line use it); nothing changed"
+	for u in prometheus loki tempo; do
+		[[ " $uids " == *" $u "* ]] || die "the new image provisions no Grafana datasource uid '$u' (the dashboard, the status line or step 6 uses it); nothing changed"
 	done
 	echo "   datasource uids: $uids (read from $from)"
 fi
@@ -285,20 +337,31 @@ fi
 
 say "6/7 Verify"
 if [ "$dry" = 1 ]; then
-	echo "   [dry-run] readiness, running release, Prometheus features, data and dashboards; refresh the update notice"
+	echo "   [dry-run] readiness, running release, Prometheus features, Tempo's retention, data and dashboards; refresh the update notice"
 	prune || echo "   could not list what pruning would remove" >&2
 	exit 0
 fi
-for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo"; do
+for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
 	curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
 done
 running=$(podman exec otel-lgtm printenv LGTM_VERSION)
 [ "${running#v}" = "$version" ] || die "the container runs $running, not $version"
 echo "   running $running: $(podman exec otel-lgtm env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
-want=$(sed -n 's/^Environment=PROMETHEUS_EXTRA_ARGS=//p' "$QUADLET" | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
+want=$(setting PROMETHEUS_EXTRA_ARGS | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
 features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
 for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
 echo "   Prometheus features: $features"
+# The backend worker's value is the one that deletes; the scheduler's look-alike does nothing
+tempo_config=$(curl -fsS -m 10 "$PROXY/tempo/status/config")
+keeps=$(awk '/^[^ ]/ {ours = $1 == "backend_worker:"} ours && $1 == "block_retention:" {print $2}' <<<"$tempo_config")
+want=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || want=''
+if [ -z "$keeps" ]; then
+	echo "   Tempo's config page shows no retention for the backend worker; check it by hand (wanted: ${want:-the default})"
+else
+	[ -z "$want" ] || [ "$(seconds "$keeps")" = "$(seconds "$want")" ] ||
+		die "Tempo keeps traces for $keeps, not the $want that the Quadlet sets, and deletes older ones within the hour"
+	echo "   Tempo keeps traces for $keeps"
+fi
 after_sessions=$(prom "$SESSIONS")
 after_samples=$(prom "$SAMPLES")
 after_dash=$(dashboards)
