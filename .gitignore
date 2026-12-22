@@ -1,0 +1,7 @@
+# Claude Code: per-machine settings, and notes that must not become public
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Backups of the stack: they hold real telemetry
+*.tar.gz
+*.grafana.db
