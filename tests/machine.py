@@ -85,9 +85,9 @@ class FakeWeb:
 
     The curl stand-in sends every outside host here, its name as the first part of the path.
     `pages` has the answers by path, and `sums` those to the data queries, by a word that only
-    this query has; `sums_after` replaces some of them once the stack was restarted, and with
-    `down` nothing works before that. A path without an answer is a 404, and `unknown` keeps
-    it: the `machine` fixture fails on one.
+    this query has, or by the day whose spans it counts. `pages_after` and `sums_after` replace
+    some of them once the stack was restarted, and with `down` nothing works before that. A path
+    without an answer is a 404, and `unknown` keeps it: the `machine` fixture fails on one.
     """
 
     def __init__(self) -> None:
@@ -97,6 +97,9 @@ class FakeWeb:
             "[3h]": 340,  # cost samples in its last hours
             "unwrap": 3.21,  # today's cost in Loki
             "dash-db": 2,  # dashboards in Grafana
+            "0 days ago": 900,  # spans in Tempo
+            "5 days ago": 70,
+            "300 days ago": 1200,
         }
         self.sums_after: dict[str, float] = {}
         self.down = False
@@ -114,11 +117,16 @@ class FakeWeb:
             f"{PROXY}/tempo/ready": (200, "ready"),
             f"{PROXY}/tempo/status/config": (200, TEMPO_CONFIG),
         }
+        self.pages_after: dict[str, Page] = {}
         self.asked: list[str] = []
         self.unknown: list[str] = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            # One curl then asks all it has on one connection, without 40 ms between two answers
+            protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
+
             def do_GET(self) -> None:
                 status, body = fake.answer(unquote_plus(self.path))
                 content = (body.read_text() if isinstance(body, Path) else body).encode()
@@ -141,17 +149,23 @@ class FakeWeb:
         """Answer one request, given as its path and query."""
         self.asked.append(url)
         path, _, query = url.partition("?")
-        if self.down and not self.restarted.exists():
+        restarted = self.restarted.exists()
+        if self.down and not restarted:
             return 503, ""
-        sums = self.sums | (self.sums_after if self.restarted.exists() else {})
+        sums = self.sums | (self.sums_after if restarted else {})
+        pages = self.pages | (self.pages_after if restarted else {})
         if path == "/api/search":
             return 200, json.dumps([{}] * int(sums["dash-db"]))
+        if path == f"{PROXY}/tempo/api/metrics/query":
+            days = round((time.time() - int(query.rpartition("end=")[2])) / 86400)
+            spans = sums.get(f"{days} days ago")
+            return 200, json.dumps({"series": [{"value": spans}]} if spans else {})
         if path.endswith("/api/v1/query"):
             value = next(value for word, value in sums.items() if word in query)
             return 200, json.dumps({"data": {"result": [{"value": [0, str(value)]}]}})
-        if path not in self.pages:
+        if path not in pages:
             self.unknown.append(url)
-        return self.pages.get(path, (404, ""))
+        return pages.get(path, (404, ""))
 
 
 class Machine:
@@ -167,6 +181,7 @@ class Machine:
     containers/NAME    a running container: its release
     calls, refused     every call, and those that the stand-ins don't know
     start-fails        when a test makes it, no unit starts
+    start-is-slow      when a test makes it, that takes more than a second
     hangs              when a test makes it, a call that has this text in it takes forever:
                        systemctl before it does what it should, podman unshare after. By then
                        it has made the file `hanging`

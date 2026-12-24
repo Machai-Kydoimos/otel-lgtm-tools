@@ -26,7 +26,8 @@
 #      an SQLite snapshot, which is the copy a rollback restores
 #   4. tags the running image for rollback and re-pins the Quadlet (file backed up)
 #   5. reloads and restarts: 6 to 7 s with no OTLP receiver
-#   6. verifies release, Prometheus features, Tempo's retention, data and dashboards,
+#   6. verifies release, Prometheus features, Tempo's retention, data (Tempo's day by
+#      day, as far back as it keeps traces, less the oldest day) and dashboards,
 #      then refreshes the update notice so the status line stops asking. The data
 #      queries run at the baseline's moment both times, so before and after cover
 #      the same window
@@ -158,6 +159,21 @@ SESSIONS='count(count by (session_id) (max_over_time(claude_code_cost_usage_USD_
 # The last few hours are still in Prometheus's head block, the data a restart could lose
 SAMPLES='sum(count_over_time(claude_code_cost_usage_USD_total[3h]))'
 dashboards() { curl -fsS -m 10 "$G/api/search?type=dash-db" | jq 'length'; }
+# The backend worker's value is the one that deletes; the scheduler's look-alike does nothing
+tempo_keeps() {
+	curl -fsS -m 10 "$PROXY/tempo/status/config" |
+		awk '/^[^ ]/ {ours = $1 == "backend_worker:"} ours && $1 == "block_retention:" {print $2}'
+}
+# {resource.service.name="claude-code"} | count_over_time()
+SPANS='%7Bresource.service.name%3D%22claude-code%22%7D%7Ccount_over_time()'
+# The spans on each of the $trace_days days up to $asof, the newest first. Every day, since
+# a new Tempo might not read what an old one wrote; one by one, since a query may cover 24 h
+spans() {
+	local day
+	for ((day = 0; day < trace_days; day++)); do
+		printf 'url = "%s/tempo/api/metrics/query?q=%s&start=%d&end=%d"\n' "$PROXY" "$SPANS" $((asof - (day + 1) * 86400)) $((asof - day * 86400))
+	done | curl -fsS -m 10 --fail-early -K - | jq -rs 'map(.series[0].value // 0) | join(" ")'
+}
 
 # Pins release $1 in the Quadlet. A Quadlet that is a link stays one
 pin() { sed -i --follow-symlinks "s#^Image=$IMAGE:.*#Image=$IMAGE:$1#" "$QUADLET"; }
@@ -300,6 +316,8 @@ confirm() {
 		echo "   nothing changed"; exit 1
 	}
 }
+# The sum of what spans prints, or ? when it is empty
+total() { awk '{for (i = 1; i <= NF; i++) sum += $i} END {print sum == "" ? "?" : sum}' <<<"$1"; }
 # What the data checks compare with, read before anything changes
 baseline() {
 	asof=$(date +%s)
@@ -308,7 +326,11 @@ baseline() {
 	before_samples=$(prom "$SAMPLES" 2>/dev/null) || before_samples=''
 	before_dash=$(dashboards 2>/dev/null) || before_dash=''
 	before_loki=$(loki_today 2>/dev/null) || before_loki=''
-	echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}"
+	# Tempo may delete the oldest day that it keeps at any time, so that one is no loss
+	trace_days=$(for keeps in "$(tempo_keeps 2>/dev/null)" "$tempo_retention"; do seconds "$keeps"; done |
+		awk '$1 > 0 {days = int($1 / 86400) - 1; if (min == "" || days < min) min = days} END {print min + 0}')
+	before_spans=$(spans 2>/dev/null) || before_spans=''
+	echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}, $(total "$before_spans") spans in Tempo (${trace_days}d)"
 }
 # Checks that image $1, of release $version, honors what this setup relies on
 check_image() {
@@ -373,7 +395,8 @@ bring_up() {
 }
 # Checks that $version runs as the Quadlet sets it up and has all the data of the baseline
 verify() {
-	local u running want features f tempo_config keeps after_sessions after_samples after_dash after_loki
+	local u running want features f keeps after_sessions after_samples after_dash after_loki after_spans less
+	local day before_day after_day
 	for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
 		curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
 	done
@@ -384,27 +407,35 @@ verify() {
 	features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
 	for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
 	echo "   Prometheus features: $features"
-	# The backend worker's value is the one that deletes; the scheduler's look-alike does nothing
-	tempo_config=$(curl -fsS -m 10 "$PROXY/tempo/status/config")
-	keeps=$(awk '/^[^ ]/ {ours = $1 == "backend_worker:"} ours && $1 == "block_retention:" {print $2}' <<<"$tempo_config")
-	want=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || want=''
+	keeps=$(tempo_keeps)
 	if [ -z "$keeps" ]; then
-		echo "   Tempo's config page shows no retention for the backend worker; check it by hand (wanted: ${want:-the default})"
+		echo "   Tempo's config page shows no retention for the backend worker; check it by hand (wanted: ${tempo_retention:-the default})"
 	else
-		[ -z "$want" ] || [ "$(seconds "$keeps")" = "$(seconds "$want")" ] ||
-			die "Tempo keeps traces for $keeps, not the $want that the Quadlet sets, and deletes older ones within the hour"
+		[ -z "$tempo_retention" ] || [ "$(seconds "$keeps")" = "$(seconds "$tempo_retention")" ] ||
+			die "Tempo keeps traces for $keeps, not the $tempo_retention that the Quadlet sets, and deletes older ones within the hour"
 		echo "   Tempo keeps traces for $keeps"
 	fi
 	after_sessions=$(prom "$SESSIONS")
 	after_samples=$(prom "$SAMPLES")
 	after_dash=$(dashboards)
 	after_loki=$(loki_today)
+	after_spans=''
+	if [ -n "$before_spans" ]; then after_spans=$(spans); fi
 	[ -z "$before_sessions" ] || [ "$after_sessions" -ge "$before_sessions" ] || lost Prometheus prometheus "$before_sessions sessions before, $after_sessions after"
 	[ -z "$before_samples" ] || [ "$after_samples" -ge "$before_samples" ] || lost Prometheus prometheus "$before_samples cost samples in the 3 h before the baseline, $after_samples after"
 	# A rollback brings back the dashboards of then, which may be fewer
 	[ "$mode" = rollback ] || [ -z "$before_dash" ] || [ "$after_dash" -ge "$before_dash" ] || die "Grafana lost dashboards: $before_dash before, $after_dash after"
 	[ -z "$before_loki" ] || awk -v a="$after_loki" -v b="$before_loki" 'BEGIN {exit !(a >= b)}' || lost Loki loki "today \$$before_loki before, \$$after_loki after"
-	echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?})"
+	# 1% is for another idea of where a day begins; a block that cannot be read costs more
+	less=$(awk -v b="$before_spans" -v a="$after_spans" 'BEGIN {
+		n = split(b, before, " "); split(a, after, " ")
+		for (i = 1; i <= n; i++) if (after[i] < before[i] * 0.99) {print i - 1, before[i], after[i] + 0; exit}
+	}')
+	[ -z "$less" ] || {
+		read -r day before_day after_day <<<"$less"
+		lost Tempo tempo "$before_day spans in the 24 h up to $(date -d "@$((asof - day * 86400))" '+%F %H:%M') before, $after_day after"
+	}
+	echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?}), $(total "$after_spans") spans in Tempo (was $(total "$before_spans"))"
 }
 # Has the update check look again, so that the status line stops asking
 refresh_notice() {
@@ -485,6 +516,7 @@ PROXY=$G/api/datasources/proxy/uid
 ROLLBACK_REPO=localhost/${UNIT%.service}
 echo "   stack: $UNIT, container $CONTAINER, volume $VOLUME, Grafana on ${G#http://}"
 tempo_args=$(setting TEMPO_EXTRA_ARGS)
+tempo_retention=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || tempo_retention=''
 command -v sqlite3 >/dev/null || die "sqlite3 is needed to snapshot Grafana's database (dnf install sqlite)"
 [[ $KEEP_BACKUPS =~ ^[1-9][0-9]*$ ]] || die "OTEL_LGTM_KEEP_BACKUPS must be 1 or more (the newest backup is the rollback's)"
 mnt=$(podman volume inspect "$VOLUME" --format '{{.Mountpoint}}')

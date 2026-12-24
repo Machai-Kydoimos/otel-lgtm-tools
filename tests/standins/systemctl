@@ -21,6 +21,7 @@ case "$*" in
 	rm -f "$FAKE/containers/$container"
 	if [ "$2" = stop ]; then exit; fi
 	if [ -e "$FAKE/start-fails" ]; then exit 1; fi
+	if [ -e "$FAKE/start-is-slow" ]; then sleep 1.1; fi
 	sed -n 's#^Image=.*:##p' "$file" >"$FAKE/containers/$container"
 	touch "$FAKE/restarted"
 	;;

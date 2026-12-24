@@ -7,6 +7,7 @@ import re
 import signal
 import sqlite3
 import tarfile
+from collections import Counter
 from contextlib import closing
 from typing import TYPE_CHECKING
 
@@ -93,10 +94,16 @@ def test_update_prunes_what_no_rollback_needs(machine: Machine) -> None:
 
 
 def test_data_is_compared_at_the_same_moment(machine: Machine) -> None:
-    """Before and after ask Prometheus for the same window, not for one that moved on."""
+    """Before and after ask for the same windows, though the clock has moved on."""
+    (machine.fake / "start-is-slow").touch()
     assert machine.update("--yes", "0.44.0").returncode == 0
-    asked = [url for url in machine.web.asked if f"{PROXY}/prometheus/api/v1/query?" in url]
-    assert len(asked) == 2 * len({url.partition("?")[2] for url in asked}) == 4  # noqa: PLR2004
+    asked = Counter(url for url in machine.web.asked if "/query?" in url)
+    assert {url.partition("?")[0].rsplit("/")[-4] for url in asked} == {
+        "prometheus",
+        "loki",
+        "tempo",
+    }
+    assert set(asked.values()) == {2}
 
 
 # ── What makes an update fail ─────────────────────────────────────────────────
@@ -109,6 +116,8 @@ def test_data_is_compared_at_the_same_moment(machine: Machine) -> None:
         ("[3h]", 0, "Prometheus lost data: 340 cost samples in the 3 h before"),
         ("unwrap", 3.2, "Loki lost data: today $3.21 before, $3.2 after"),
         ("dash-db", 1, "Grafana lost dashboards: 2 before, 1 after"),
+        ("0 days ago", 880, "Tempo lost data: 900 spans in the 24 h up to 2"),
+        ("300 days ago", 0, "Tempo lost data: 1200 spans in the 24 h up to 2"),
     ],
 )
 def test_lost_data_fails_the_update(machine: Machine, what: str, left: float, said: str) -> None:
@@ -136,6 +145,28 @@ def test_lost_data_is_in_the_backup(machine: Machine) -> None:
     assert (machine.data / "loki/chunks/one").read_text() == "loki/chunks"
     (aside,) = machine.data.glob("loki.damaged-*")
     assert (aside / "chunks/one").read_text() == "damaged"
+
+
+def test_days_of_traces_that_may_go(machine: Machine) -> None:
+    """No loss: what the new settings no longer keep, the oldest day that they do, a few spans."""
+    machine.configure(YEAR.replace("8760h", "336h"))
+    config = TEMPO_CONFIG.replace("8760h0m0s", "336h0m0s")
+    machine.web.pages_after = {f"{PROXY}/tempo/status/config": (200, config)}
+    machine.web.sums["13 days ago"] = 50
+    machine.web.sums_after = {"300 days ago": 0, "13 days ago": 0, "0 days ago": 895}
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert "965 spans in Tempo (was 970)" in result.stdout
+
+
+def test_unknown_retention(machine: Machine) -> None:
+    """Without it, nobody knows which days have to stay, so none is compared."""
+    machine.configure()
+    machine.web.pages[f"{PROXY}/tempo/status/config"] = (200, "target: all\n")
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert "shows no retention for the backend worker" in result.stdout
+    assert "? spans in Tempo (was ?)" in result.stdout
 
 
 def test_short_retention_fails_the_update(machine: Machine) -> None:

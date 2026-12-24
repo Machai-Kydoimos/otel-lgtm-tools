@@ -58,6 +58,13 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 - The live stack has had `8760h` since 2026-12-22, in the drop-in `tempo-retention.conf`. 0.43.0
   accepts it too, so a rollback to that release works (tested).
 
+## Counting traces
+
+- `/api/metrics/query?q={…} | count_over_time()&start=…&end=…` counts spans. A query may cover 24 h
+  at most, and a day without spans comes back without a `series` (tested on 0.44.0).
+- 364 of them on one connection take 0.6 s, with 11 days of traces. Asked again 20 s later for the
+  same days, only the newest had changed: spans arrive when they end, so it had grown.
+
 ## Quadlet
 
 - `/usr/libexec/podman/quadlet -dryrun -user` prints the units that it would make.

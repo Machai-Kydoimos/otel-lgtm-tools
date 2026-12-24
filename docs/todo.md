@@ -44,10 +44,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       file stayed and was one of the three that are kept, so two failures could push out all the
       good ones. Fixed on 2026-12-24: the files get their names once both are complete, and a run
       that stops early leaves nothing.
-- [ ] **3. Tempo's traces are not compared before and after.** Prometheus, Loki and Grafana are
-      (step 6), so nobody would notice a new Tempo that cannot read the older traces. Read in the
-      code. Proposal: count the traces of a recent window and of the oldest day, at the baseline's
-      moment both times.
+- [x] **3. Tempo's traces were not compared before and after.** Prometheus, Loki and Grafana were
+      (step 6), so nobody would have noticed a new Tempo that cannot read the older traces. Fixed on
+      2026-12-24: it counts the spans of each day that Tempo keeps, and says which day has fewer.
 - [x] **4. Ctrl-C after the stack was changed printed no way back.** The ERR trap (line 135) does not
       see it. Fixed on 2026-12-24: it says how to go on, as after a failed check. A closed terminal
       shows nothing, but `--rollback` works from what is on the disk.
