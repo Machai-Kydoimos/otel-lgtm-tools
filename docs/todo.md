@@ -12,9 +12,9 @@ and reviewed the rest of that script. Nothing below has been started. Line numbe
    push to it?
 3. **Installing:** how should `~/.local/bin` follow this repository: copies made by an installer, as
    in claude-statusline, or links?
-4. **Other people's setups:** the names of the unit, volume and container and the ports are fixed in
-   the scripts. Should they become settings, now that the repository is going to be public? The
-   tests would then not need an edited copy of the script.
+4. **Other people's setups:** settled on 2026-12-24. The names of the unit, volume and container and
+   the ports were fixed in the script; now it reads them from the container file, so they need no
+   settings, and a test can run the script itself.
 5. **Container file, retention drop-in, timer and service:** the owner left them out on 2026-12-22.
    Should there be a made-up example, so that others can set this up?
 6. **Signatures:** if `cosign` is missing or cannot do its check, should the update stop, or only
@@ -62,9 +62,9 @@ and reviewed the rest of that script. Nothing below has been started. Line numbe
       a re-run that needs no download. Read in the code. Proposal: tell 404 from other answers, as
       `otel-lgtm-update-check` does in its lines 127 to 134, and carry on if the image is already
       there.
-- [ ] **8. The check after re-pinning can pass for the wrong unit** (line 316). It looks for the
-      release in everything that quadlet prints, and ignores `OTEL_LGTM_QUADLET`. Read in the code.
-      Proposal: look only at this unit's command, which `run_command` returns.
+- [x] **8. The check after re-pinning can pass for the wrong unit** (line 316). It looked for the
+      release in everything that quadlet prints, and ignored `OTEL_LGTM_QUADLET`. Fixed on
+      2026-12-24: it looks only at the command of this stack's unit.
 - [ ] Correct "about 10-15 s" in the header (line 20): see docs/notes.md.
 
 ### The rest

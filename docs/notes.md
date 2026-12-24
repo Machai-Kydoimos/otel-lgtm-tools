@@ -19,15 +19,15 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 
 ## What the scripts expect
 
-- `~/.config/containers/systemd/otel-lgtm.container` with exactly one line
-  `Image=docker.io/grafana/otel-lgtm:<release>`, and the container name `otel-lgtm`. Quadlet makes
-  `otel-lgtm.service` of it.
-- The volume `lgtm-data` on `/data`, and on 127.0.0.1 the ports 3000 (Grafana) and 4318 (OTLP over
-  HTTP).
+- `~/.config/containers/systemd/otel-lgtm.container`, or the file that `OTEL_LGTM_QUADLET` names,
+  with exactly one line `Image=docker.io/grafana/otel-lgtm:<release>`.
+- In that file, a named volume on `/data`, and published ports for 3000 (Grafana) and 4318 (OTLP
+  over HTTP). `otel-lgtm-update` reads these, the container's name and the unit's from what quadlet
+  makes of the file.
 - Optional: `PROMETHEUS_EXTRA_ARGS` and `TEMPO_EXTRA_ARGS`, in that file or in a drop-in
   (`otel-lgtm.container.d/*.conf`).
 - Grafana without a login. The image allows that by default, as Admin (source); the scripts reach
-  Prometheus, Loki and Tempo through `http://127.0.0.1:3000/api/datasources/proxy/uid/<uid>/`.
+  Prometheus, Loki and Tempo through its `/api/datasources/proxy/uid/<uid>/`.
 
 ## The image
 
@@ -64,6 +64,8 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   `QUADLET_UNIT_DIRS` makes it read another folder; empty means the default ones.
 - It writes a space inside a value as `\x20` and puts quotes around the pair, which is why
   `setting()` in `otel-lgtm-update` looks the way it does.
+- `SourcePath=` in a unit is the container file that it was made of. Without a `ContainerName=`, the
+  container is called `systemd-%N`, where `%N` is the unit's name without `.service`.
 - It also reads `$XDG_RUNTIME_DIR/containers/systemd`, which is gone after a reboot: a good place
   for test units.
 

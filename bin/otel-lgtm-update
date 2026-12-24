@@ -31,6 +31,11 @@
 # restore a backup instead) and prints how to roll back, which for the same
 # reason puts Grafana's pre-update data back.
 #
+# The stack it updates is that of ~/.config/containers/systemd/otel-lgtm.container, or of
+# the file that OTEL_LGTM_QUADLET names. The unit, the container's name, the volume and
+# the ports are read from what quadlet makes of that file. Step 7 knows of no other stack,
+# though: it removes every otel-lgtm release image but this stack's two.
+#
 # Usage: otel-lgtm-update [--dry-run] [--yes] VERSION     e.g. otel-lgtm-update 0.34.0
 #   --dry-run  run the read-only checks, print the changing steps, change nothing
 #   --yes      do not ask before restarting
@@ -41,11 +46,6 @@ QUADLET=${OTEL_LGTM_QUADLET:-$HOME/.config/containers/systemd/otel-lgtm.containe
 BACKUPS=${OTEL_LGTM_BACKUPS:-$HOME/.local/share/otel-lgtm-backups}
 KEEP_BACKUPS=${OTEL_LGTM_KEEP_BACKUPS:-3}
 IMAGE=docker.io/grafana/otel-lgtm
-ROLLBACK_REPO=localhost/otel-lgtm
-UNIT=otel-lgtm.service
-VOLUME=lgtm-data
-G=http://127.0.0.1:3000
-PROXY=$G/api/datasources/proxy/uid
 
 dry=0 yes=0 version=
 for a in "$@"; do
@@ -75,12 +75,31 @@ die() {
 }
 # Succeeds when version $1 is newer than $2
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }
-# The command systemd will run for $UNIT, as quadlet makes it of the Quadlet and its
-# drop-ins; from the folder of OTEL_LGTM_QUADLET when that is set
-run_command() {
-	local units
-	units=$(QUADLET_UNIT_DIRS=${OTEL_LGTM_QUADLET:+$(dirname "$QUADLET")} /usr/libexec/podman/quadlet -dryrun -user 2>/dev/null) || true
-	sed -n "/^---$UNIT---\$/,/^---/{/^ExecStart=/p}" <<<"$units"
+# What quadlet makes of the Quadlet and its drop-ins: the unit's name, and on the next
+# line the command that systemd will run for it; nothing when it makes no unit of them.
+# It looks in the folder of OTEL_LGTM_QUADLET when that is set
+generated() {
+	local line name='' from=''
+	while IFS= read -r line; do
+		case $line in
+		---*---) name=${line#---} name=${name%---} from='' ;;
+		SourcePath=*) from=${line#*=} ;;
+		ExecStart=*) if [ "$from" -ef "$QUADLET" ]; then printf '%s\n%s\n' "$name" "$line"; fi ;;
+		esac
+	done < <(QUADLET_UNIT_DIRS=${OTEL_LGTM_QUADLET:+$(dirname "$QUADLET")} /usr/libexec/podman/quadlet -dryrun -user 2>/dev/null)
+}
+# Where this machine reaches the container's port $1, which is $2's, by that command
+published() {
+	local at
+	at=$(grep -oP -- " (-p|--publish)[ =]\K\S*\d(?=:$1(/tcp)?\s)" <<<"$run_line") ||
+		die "expected a port for $2, such as PublishPort=127.0.0.1:$1:$1, in $QUADLET"
+	at=${at%%$'\n'*}
+	case $at in
+	0.0.0.0:*) at=127.0.0.1:${at##*:} ;;
+	*:*) ;;
+	*) at=127.0.0.1:$at ;;
+	esac
+	printf 'http://%s' "$at"
 }
 # The value of the container's variable $1 in that command, so one that is quoted or
 # set in a drop-in counts too; empty when it is not set. Quadlet writes a space in a
@@ -200,8 +219,20 @@ echo "   pinned: $old_tag (release $old)  ->  $version"
 if [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$old" "$version"; then
 	die "refusing to downgrade $old -> $version: Grafana cannot run on a database a newer Grafana migrated; restore a backup instead"
 fi
-run_line=$(run_command)
-[ -n "$run_line" ] || die "quadlet makes no $UNIT of $QUADLET"
+made=$(generated)
+[ -n "$made" ] || die "quadlet makes no unit of $QUADLET"
+UNIT=${made%%$'\n'*}
+run_line=${made#*$'\n'}
+# Without a ContainerName, quadlet writes systemd-%N: %N is the unit's name, less .service
+CONTAINER=$(grep -oP -- ' --name[ =]\K\S+' <<<"$run_line")
+CONTAINER=${CONTAINER//%N/${UNIT%.service}}
+VOLUME=$(grep -oP -- ' (-v|--volume)[ =]\K[^/:\s]+(?=:/data[:\s])' <<<"$run_line") ||
+	die "expected a named volume on /data, such as Volume=lgtm-data:/data, in $QUADLET"
+G=$(published 3000 Grafana)
+OTLP=$(published 4318 'OTLP over HTTP')
+PROXY=$G/api/datasources/proxy/uid
+ROLLBACK_REPO=localhost/${UNIT%.service}
+echo "   stack: $UNIT, container $CONTAINER, volume $VOLUME, Grafana on ${G#http://}"
 tempo_args=$(setting TEMPO_EXTRA_ARGS)
 curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
 	die "no image $IMAGE:$version on Docker Hub"
@@ -319,10 +350,10 @@ else
 		cp -p "$QUADLET" "$qbak"
 		changed=1
 		sed -i "s#^Image=$IMAGE:.*#Image=$IMAGE:$version#" "$QUADLET"
-		/usr/libexec/podman/quadlet -dryrun -user 2>/dev/null | grep -q "$IMAGE:$version" || {
+		[[ "$(generated) " == *" $IMAGE:$version "* ]] || {
 			cp -p "$qbak" "$QUADLET"
 			changed=0
-			die "quadlet rejects the edited file; restored $QUADLET"
+			die "with $version pinned, quadlet makes no unit that runs it (does a drop-in set Image= too?); restored $QUADLET"
 		}
 		echo "   $QUADLET now pins $version (was $old_tag; copy at $qbak)"
 	fi
@@ -336,8 +367,8 @@ else
 	t0=$(date +%s.%N)
 	systemctl --user daemon-reload
 	systemctl --user restart "$UNIT"
-	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null http://127.0.0.1:4318/v1/logs ||
-		die "the collector is not answering on 127.0.0.1:4318 after 2 minutes"
+	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null "$OTLP/v1/logs" ||
+		die "the collector is not answering on ${OTLP#http://} after 2 minutes"
 	echo "   collector receiving again after $(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN {printf "%.1f", b - a}') s"
 fi
 
@@ -350,9 +381,9 @@ fi
 for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
 	curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
 done
-running=$(podman exec otel-lgtm printenv LGTM_VERSION)
+running=$(podman exec "$CONTAINER" printenv LGTM_VERSION)
 [ "${running#v}" = "$version" ] || die "the container runs $running, not $version"
-echo "   running $running: $(podman exec otel-lgtm env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
+echo "   running $running: $(podman exec "$CONTAINER" env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
 want=$(setting PROMETHEUS_EXTRA_ARGS | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
 features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
 for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
