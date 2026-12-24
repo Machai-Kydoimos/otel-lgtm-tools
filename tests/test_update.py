@@ -18,7 +18,7 @@ from machine import IMAGE, PROXY, RETENTION, SILENCE, TEMPO_CONFIG, UPDATE, comm
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from machine import Machine
+    from machine import Machine, Page
 
 YEAR = f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h"
 FEATURE = "--enable-feature=created-timestamp-zero-ingestion"
@@ -505,13 +505,46 @@ def test_wrong_arguments(machine: Machine, args: tuple[str, ...], status: int, s
     assert machine.files() == before
 
 
-def test_unpublished_release(machine: Machine) -> None:
-    """A release that Docker Hub does not have is refused."""
-    hub = "/hub.docker.com/v2/repositories/grafana/otel-lgtm/tags"
-    machine.web.pages[f"{hub}/0.45.0"] = (404, "")
-    result = machine.update("--yes", "0.45.0")
+HUB = "/hub.docker.com/v2/repositories/grafana/otel-lgtm/tags"
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ((404, ""), f"no image {IMAGE}:0.44.0 on Docker Hub"),
+        ((503, ""), f"Docker Hub answered HTTP 503 about {IMAGE}:0.44.0"),
+        (SILENCE, f"cannot reach Docker Hub to look for {IMAGE}:0.44.0"),
+    ],
+)
+def test_no_image_to_pull(machine: Machine, answer: Page, said: str) -> None:
+    """Only a 404 means that there is no such release; an outage is told apart from it."""
+    machine.web.pages[f"{HUB}/0.44.0"] = answer
+    before = machine.files()
+    result = machine.update("--yes", "0.44.0")
     assert result.returncode == 1
-    assert f"no image {IMAGE}:0.45.0 on Docker Hub" in result.stderr
+    assert said in result.stderr
+    assert machine.files() == before
+
+
+@pytest.mark.parametrize("release", ["0.43.0", "0.44.0"])
+def test_no_need_for_docker_hub(machine: Machine, release: str) -> None:
+    """With the image here already an outage stops nothing, and what runs is not pulled at all."""
+    machine.add_image(f"{IMAGE}:0.44.0", "0.44.0")
+    machine.web.pages[f"{HUB}/{release}"] = (503, "")
+    (machine.fake / "registry-is-down").touch()
+    result = machine.update("--yes", release)
+    assert result.returncode == 0, result.stderr
+    assert machine.running() == release
+    assert (f"podman pull -q {IMAGE}:{release}" in machine.lines("calls")) == (release == "0.44.0")
+
+
+def test_failed_pull(machine: Machine) -> None:
+    """A pull that fails halfway changes nothing."""
+    (machine.fake / "registry-is-down").touch()
+    before = machine.files()
+    result = machine.update("--yes", "0.44.0")
+    assert (result.returncode, "pull failed; nothing changed" in result.stderr) == (1, True)
+    assert machine.files() == before
 
 
 @pytest.mark.parametrize(

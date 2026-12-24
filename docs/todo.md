@@ -56,10 +56,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [ ] **6. The image's signature is not checked.** The image's README has the `cosign verify`
       command ("Verifying Container Image Signatures"). Run by hand for 0.44.0 on 2026-12-22 it
       passed, and the signed digest was the local image's.
-- [ ] **7. "no image … on Docker Hub" also appears when the network is down** (line 202), and stops
-      a re-run that needs no download. Read in the code. Proposal: tell 404 from other answers, as
-      `otel-lgtm-update-check` does in its lines 127 to 134, and carry on if the image is already
-      there.
+- [x] **7. "no image … on Docker Hub" also appeared when the network was down** (line 202), and
+      stopped a re-run that needs no download. Fixed on 2026-12-24: only a 404 reads as that, and
+      Docker Hub is not asked about an image that is here already.
 - [x] **8. The check after re-pinning can pass for the wrong unit** (line 316). It looked for the
       release in everything that quadlet prints, and ignored `OTEL_LGTM_QUADLET`. Fixed on
       2026-12-24: it looks only at the command of this stack's unit.

@@ -552,15 +552,30 @@ if [ "$mode" = rollback ]; then
 	exit 0
 fi
 
-curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
-	die "no image $IMAGE:$version on Docker Hub"
+# Only an image that is not here yet has to be on Docker Hub: an outage there must not
+# stop a run that needs nothing from it, nor read as "no such release"
+if ! podman image exists "$IMAGE:$version"; then
+	hub=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version") || true
+	case $hub in
+	200) ;;
+	404) die "no image $IMAGE:$version on Docker Hub" ;;
+	000) die "cannot reach Docker Hub to look for $IMAGE:$version" ;;
+	*) die "Docker Hub answered HTTP $hub about $IMAGE:$version" ;;
+	esac
+fi
 baseline
 if [ "$dry" = 0 ]; then confirm "Update now?"; fi
 
 say "1/7 Pull $IMAGE:$version (the running stack is untouched)"
-if [ "$dry" = 1 ]; then echo "   [dry-run] podman pull $IMAGE:$version"; else
-	podman pull -q "$IMAGE:$version" >/dev/null || die "pull failed; nothing changed"
+if [ "$old" = "$version" ]; then
+	echo "   nothing to pull: this is the release that runs"
+elif [ "$dry" = 1 ]; then
+	echo "   [dry-run] podman pull $IMAGE:$version"
+elif podman pull -q "$IMAGE:$version" >/dev/null; then
 	echo "   pulled"
+else
+	podman image exists "$IMAGE:$version" || die "pull failed; nothing changed"
+	echo "   could not look for a newer copy; going on with the image that is here"
 fi
 
 say "2/7 Check the new image honors what this setup relies on"

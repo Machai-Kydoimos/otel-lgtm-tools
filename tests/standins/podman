@@ -27,7 +27,10 @@ image)
 	*) refuse "$@" ;;
 	esac
 	;;
-pull) echo "${3##*:}" >"$(image "$3")" ;; # pull -q NAME
+pull) # pull -q NAME
+	[ ! -e "$FAKE/registry-is-down" ] || exit 125
+	echo "${3##*:}" >"$(image "$3")"
+	;;
 tag) cp "$(image "$2")" "$(image "$3")" ;;
 rmi) rm "$(image "$2")" ;;
 volume) # volume inspect NAME --format …

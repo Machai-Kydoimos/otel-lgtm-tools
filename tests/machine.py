@@ -183,6 +183,7 @@ class Machine:
     units/NAME         a stack's service: its container file, then its container's name
     containers/NAME    a running container: its release
     calls, refused     every call, and those that the stand-ins don't know
+    registry-is-down   when a test makes it, no image can be pulled
     start-fails        when a test makes it, no unit starts
     start-is-slow      when a test makes it, that takes more than a second
     hangs              when a test makes it, a call that has this text in it takes forever:
