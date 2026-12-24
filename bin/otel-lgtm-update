@@ -49,8 +49,9 @@
 #
 # The stack it works on is that of ~/.config/containers/systemd/otel-lgtm.container, or of
 # the file that OTEL_LGTM_QUADLET names. The unit, the container's name, the volume and
-# the ports are read from what quadlet makes of that file. Step 7 knows of no other stack,
-# though: it removes every otel-lgtm release image but this stack's two.
+# the ports are read from what quadlet makes of that file. Step 7 keeps the images of
+# other stacks too: the releases that another Quadlet pins, or that another stack's update
+# has tagged for its rollback.
 set -Eeuo pipefail
 shopt -s inherit_errexit
 
@@ -262,17 +263,24 @@ tidy() {
 	if [ -n "$unpacked" ] && [ -e "$unpacked" ]; then podman unshare rm -rf "${unpacked:?}"; fi
 }
 
+# The releases that other stacks run, by their Quadlets, or can go back to, by their tags.
+# quadlet fails when any file is wrong, but lists the others
+elsewhere() {
+	/usr/libexec/podman/quadlet -dryrun -user 2>/dev/null | grep -oP "^ExecStart=.* \Q$IMAGE:\E\K\S+" || true
+	podman images --format '{{.Repository}}:{{.Tag}}' | sed -n "\#^$ROLLBACK_REPO:#d; s#^localhost/.*:rollback-v##p"
+}
 # stale DATA_KEEP QUADLET_KEEP: what a rollback no longer needs, one "image NAME" or
-# "file PATH" a line: otel-lgtm release images other than $version's and $old's,
+# "file PATH" a line: otel-lgtm release images but $version's, $old's and other stacks',
 # all but the newest DATA_KEEP data backups (a tarball and its grafana.db snapshot
 # share a stamp) and all but the newest QUADLET_KEEP Quadlet copies
 stale() {
-	local name v s f
+	local name v s f others
+	others=$(elsewhere)
 	podman images --format '{{.Repository}}:{{.Tag}}' | while read -r name; do
 		case $name in "$IMAGE":* | "$ROLLBACK_REPO":rollback-v*) ;; *) continue ;; esac
 		v=${name##*:}
 		v=${v#rollback-v}
-		if [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$v" != "$version" ] && [ "$v" != "$old" ]; then echo "image $name"; fi
+		if [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! grep -qxF "$v" <<<"$version"$'\n'"$old"$'\n'"$others"; then echo "image $name"; fi
 	done
 	for f in "$BACKUPS/$VOLUME"-v*; do
 		if [[ ${f##*/} =~ ^$VOLUME-v[0-9.]+-($STAMP)\.(tar\.gz|grafana\.db)$ ]]; then echo "${BASH_REMATCH[1]}"; fi
@@ -474,8 +482,10 @@ verify() {
 	}
 	echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?}), $(total "$after_spans") spans in Tempo (was $(total "$before_spans"))"
 }
-# Has the update check look again, so that the status line stops asking
+# Has the update check look again, so that the status line stops asking. It only looks at
+# the usual Quadlet
 refresh_notice() {
+	[ -z "${OTEL_LGTM_QUADLET:-}" ] || return 0
 	if systemctl --user start otel-lgtm-update-check.service 2>/dev/null; then
 		echo "   update notice refreshed: $(cut -d'|' -f1,2 "${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice" 2>/dev/null)"
 	else

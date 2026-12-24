@@ -41,6 +41,7 @@ def test_update_runs_the_new_release(machine: Machine) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Done: otel-lgtm 0.44.0 is running." in result.stdout
     assert "signed by upstream's release workflow" in result.stdout
+    assert "update notice refreshed" in result.stdout
     assert machine.running() == "0.44.0"
     assert machine.quadlet.read_text() == before.replace("0.43.0", "0.44.0")
     calls = machine.lines("calls")
@@ -92,6 +93,24 @@ def test_update_prunes_what_no_rollback_needs(machine: Machine) -> None:
     assert not kept & {"2026-11-06-090000", "2026-11-13-090000"}
     assert "otel-lgtm.container.bak-2026-09-23" in copies
     assert len(kept) == len(copies) - 1 == 3  # noqa: PLR2004 (OTEL_LGTM_KEEP_BACKUPS' default)
+
+
+def test_prune_keeps_the_images_of_other_stacks(machine: Machine, tmp_path: Path) -> None:
+    """Another stack's release stays, by its container file, and its way back, by its tag."""
+    machine.configure(f"Image={IMAGE}:0.42.0")  # the usual stack, which is not the one updated
+    machine.quadlet.with_name("broken.container").write_text("[Container]\nNoSuchKey=1\n")
+    other = tmp_path / "units/telemetry.container"
+    machine.stack(other, unit="telemetry.service", container="my-lgtm", volume="my-data")
+    kept = {f"{IMAGE}:0.42.0", f"{IMAGE}:0.41.2", "localhost/otel-lgtm:rollback-v0.41.2"}
+    for name in (*kept, f"{IMAGE}:0.40.0", "localhost/telemetry:rollback-v0.40.0"):
+        machine.add_image(name, name.rpartition(":")[2].removeprefix("rollback-v"))
+    result = machine.update("--yes", "0.44.0", OTEL_LGTM_QUADLET=str(other))
+    assert result.returncode == 0, result.stderr
+    assert machine.images == kept | {
+        f"{IMAGE}:0.43.0",
+        f"{IMAGE}:0.44.0",
+        "localhost/telemetry:rollback-v0.43.0",
+    }
 
 
 def test_data_is_compared_at_the_same_moment(machine: Machine) -> None:
@@ -696,7 +715,7 @@ def test_names_come_from_the_container_file(machine: Machine, tmp_path: Path) ->
     assert (machine.running("my-lgtm"), machine.running()) == ("0.44.0", "0.43.0")
     assert "localhost/telemetry:rollback-v0.43.0" in machine.images
     assert all(path.name.startswith("my-data-") for path in machine.backups.iterdir())
-    usual = re.compile(r"otel-lgtm\.service|lgtm-data|exec otel-lgtm |localhost/otel-lgtm")
+    usual = re.compile(r"otel-lgtm(-update-check)?\.service|lgtm-data|exec otel-lgtm |st/otel-lgtm")
     assert not [call for call in machine.lines("calls") if usual.search(call)]
 
 
@@ -768,4 +787,4 @@ def test_help_is_the_header() -> None:
     result = command(UPDATE, "--help")
     assert result.returncode == 0
     assert result.stdout.startswith("otel-lgtm-update — move a telemetry stack")
-    assert result.stdout.rstrip().endswith("release image but this stack's two.")
+    assert result.stdout.rstrip().endswith("has tagged for its rollback.")
