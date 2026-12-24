@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # curl for the tests: the real one, except that the fake web server at $WEB answers for the
 # outside hosts, each under its own name. Any other address is refused, the live stack's too.
+# Its patience ends within two seconds.
 set -euo pipefail
-args=()
+args=() option=''
 for a in "$@"; do
+	case $option in
+	-m) a=0.3 ;;
+	--retry-max-time) a=1 ;;
+	esac
+	option=$a
 	case $a in
 	"$WEB"/*) ;;
 	https://hub.docker.com/* | https://api.github.com/* | https://raw.githubusercontent.com/*)

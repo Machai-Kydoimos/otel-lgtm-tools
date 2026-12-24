@@ -50,9 +50,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [x] **4. Ctrl-C after the stack was changed printed no way back.** The ERR trap (line 135) does not
       see it. Fixed on 2026-12-24: it says how to go on, as after a failed check. A closed terminal
       shows nothing, but `--rollback` works from what is on the disk.
-- [ ] **5. A service that accepts connections but never answers makes it wait forever.** The `curl`
-      calls in lines 333 and 345 have no time limit per try. Tested. Proposal: add `-m 10`, and
-      `--retry-max-time` so that the "2 minutes" and "3 minutes" in the messages are true.
+- [x] **5. A service that accepted connections but never answered made it wait forever.** The `curl`
+      calls in lines 333 and 345 had no time limit per try. Fixed on 2026-12-24: each try has 10 s,
+      and all of them together the 2 or 3 minutes that the messages name.
 - [ ] **6. The image's signature is not checked.** The image's README has the `cosign verify`
       command ("Verifying Container Image Signatures"). Run by hand for 0.44.0 on 2026-12-22 it
       passed, and the signed digest was the local image's.

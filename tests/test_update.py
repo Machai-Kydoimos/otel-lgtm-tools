@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from machine import IMAGE, PROXY, RETENTION, TEMPO_CONFIG, UPDATE, command
+from machine import IMAGE, PROXY, RETENTION, SILENCE, TEMPO_CONFIG, UPDATE, command
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -184,6 +184,21 @@ def test_missing_feature_fails_the_update(machine: Machine) -> None:
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 1
     assert "not running with --enable-feature=native-histograms" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "said"),
+    [
+        ("/v1/logs", "the collector is not answering on 127.0.0.1:"),
+        ("/api/health", "/api/health not ready after 3 minutes"),
+    ],
+)
+def test_silent_service_fails_the_update(machine: Machine, path: str, said: str) -> None:
+    """One that takes the connection but never answers is given up on, not waited for."""
+    machine.web.pages_after = {path: SILENCE}
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 1
+    assert said in result.stderr
 
 
 def test_failed_restart_says_how_to_go_on(machine: Machine) -> None:

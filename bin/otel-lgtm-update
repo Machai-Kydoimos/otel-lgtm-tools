@@ -389,7 +389,7 @@ check_image() {
 bring_up() {
 	systemctl --user daemon-reload
 	systemctl --user "$1" "$UNIT"
-	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null "$OTLP/v1/logs" ||
+	curl -m 10 --retry 120 --retry-delay 1 --retry-max-time 120 --retry-all-errors -s -o /dev/null "$OTLP/v1/logs" ||
 		die "the collector is not answering on ${OTLP#http://} after 2 minutes"
 	echo "   collector receiving again after $(awk -v a="$gone" -v b="$(date +%s.%N)" 'BEGIN {printf "%.1f", b - a}') s"
 }
@@ -398,7 +398,8 @@ verify() {
 	local u running want features f keeps after_sessions after_samples after_dash after_loki after_spans less
 	local day before_day after_day
 	for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
-		curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
+		curl -m 10 --retry 90 --retry-delay 2 --retry-max-time 180 --retry-all-errors -fs -o /dev/null "$u" ||
+			die "$u not ready after 3 minutes"
 	done
 	running=$(podman exec "$CONTAINER" printenv LGTM_VERSION)
 	[ "${running#v}" = "$version" ] || die "the container runs $running, not $version"

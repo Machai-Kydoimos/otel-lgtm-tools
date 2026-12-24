@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 type Result = subprocess.CompletedProcess[str]
 # A status and a body: a file's, read when it is asked for, or the text itself
 type Page = tuple[int, str | Path]
+SILENCE: Page = (0, "")  # what takes the connection, but never answers
 
 ROOT = Path(__file__).resolve().parent.parent
 STANDINS = ROOT / "tests" / "standins"
@@ -62,7 +63,7 @@ def command(
     stdin: str = "",
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
-    timeout: float = 60,
+    timeout: float = 30,
 ) -> Result:
     """Run a command to its end and capture what it prints.
 
@@ -129,6 +130,8 @@ class FakeWeb:
 
             def do_GET(self) -> None:
                 status, body = fake.answer(unquote_plus(self.path))
+                if (status, body) == SILENCE:
+                    time.sleep(60)
                 content = (body.read_text() if isinstance(body, Path) else body).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(content)))
