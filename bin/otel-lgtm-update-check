@@ -94,8 +94,10 @@ releases_since() {
 # "3 CVEs", "3+ CVEs" (some fixes unnamed), or "CVE fixes" (none named)
 cve_phrase() {
 	local n=$1 plus=$2
-	if [ "$n" -eq 0 ]; then echo "CVE fixes"
-	elif [ "$n" -eq 1 ] && [ "$plus" = 0 ]; then echo "1 CVE"
+	if [ "$n" -eq 0 ]; then
+		echo "CVE fixes"
+	elif [ "$n" -eq 1 ] && [ "$plus" = 0 ]; then
+		echo "1 CVE"
 	else echo "$n$([ "$plus" = 0 ] || echo +) CVEs"; fi
 }
 
@@ -118,10 +120,14 @@ if [[ ! $pinned =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	pinned=$(podman image inspect "$IMAGE:${pinned:-latest}" --format '{{range .Config.Env}}{{println .}}{{end}}' |
 		sed -n 's/^LGTM_VERSION=v\{0,1\}//p')
 fi
-[[ $pinned =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "cannot tell which otel-lgtm release $QUADLET runs" >&2; exit 1; }
+[[ $pinned =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+	echo "cannot tell which otel-lgtm release $QUADLET runs" >&2; exit 1
+}
 
 latest=$(gh_api repos/grafana/docker-otel-lgtm/releases/latest | jq -r '.tag_name | ltrimstr("v")')
-[[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected latest release tag: $latest" >&2; exit 1; }
+[[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+	echo "unexpected latest release tag: $latest" >&2; exit 1
+}
 # A release only counts once its image is on Docker Hub. Any answer but the tag or
 # "no such tag" fails the run: read as "not yet", an outage would hide the release.
 if newer "$latest" "$pinned"; then
@@ -129,18 +135,24 @@ if newer "$latest" "$pinned"; then
 	case $hub in
 	200) ;;
 	404) latest=$pinned ;;
-	*) echo "Docker Hub answered HTTP $hub for otel-lgtm $latest" >&2; exit 1 ;;
+	*)
+		echo "Docker Hub answered HTTP $hub for otel-lgtm $latest" >&2; exit 1
+		;;
 	esac
 fi
 
 declare -A have=() next=()
 lines=$(bundle "$pinned")
 while read -r c v; do if [ -n "$c" ]; then have[$c]=$v; fi; done <<<"$lines"
-[ "${#have[@]}" -gt 0 ] || { echo "no component versions found for otel-lgtm $pinned" >&2; exit 1; }
+[ "${#have[@]}" -gt 0 ] || {
+	echo "no component versions found for otel-lgtm $pinned" >&2; exit 1
+}
 if newer "$latest" "$pinned"; then
 	lines=$(bundle "$latest")
 	while read -r c v; do if [ -n "$c" ]; then next[$c]=$v; fi; done <<<"$lines"
-	[ "${#next[@]}" -gt 0 ] || { echo "no component versions found for otel-lgtm $latest" >&2; exit 1; }
+	[ "${#next[@]}" -gt 0 ] || {
+		echo "no component versions found for otel-lgtm $latest" >&2; exit 1
+	}
 fi
 
 # Every component's release list at once: the calls are most of a run's time
@@ -173,12 +185,17 @@ for c in $components; do
 			if [ "${v%.*}" = "${target%.*}" ] || [ -z "$target_date" ] || [[ ! $date > $target_date ]]; then in_target=1; fi
 		fi
 		if [ "$ids" = - ]; then
-			if [ "$in_target" = 1 ]; then fixed_plus[$c]=1; keys+=("fixed:$latest:$c:$v")
-			else pend_plus[$c]=1; keys+=("pending:$c:$v"); fi
+			if [ "$in_target" = 1 ]; then
+				fixed_plus[$c]=1
+				keys+=("fixed:$latest:$c:$v")
+			else
+				pend_plus[$c]=1
+				keys+=("pending:$c:$v")
+			fi
 		else
 			IFS=, read -ra cves <<<"$ids"
 			for id in "${cves[@]}"; do
-				if [ "$in_target" = 1 ]; then fixed_ids[$c:$id]=1; else pend_ids[$c:$id]=1; fi
+				if [ "$in_target" = 1 ]; then fixed_ids["$c:$id"]=1; else pend_ids["$c:$id"]=1; fi
 			done
 		fi
 		if [ "$in_target" = 0 ] && { [ -z "${pend_ver[$c]:-}" ] || newer "$v" "${pend_ver[$c]}"; }; then pend_ver[$c]=$v; fi
@@ -187,8 +204,16 @@ done
 # An id named by any release the target contains is fixed for that component,
 # whatever else names it
 for k in "${!pend_ids[@]}"; do if [ -n "${fixed_ids[$k]:-}" ]; then unset "pend_ids[$k]"; fi; done
-for k in "${!fixed_ids[@]}"; do c=${k%%:*}; fixed_named[$c]=$((${fixed_named[$c]:-0} + 1)); keys+=("fixed:$latest:$k"); done
-for k in "${!pend_ids[@]}"; do c=${k%%:*}; pend_named[$c]=$((${pend_named[$c]:-0} + 1)); keys+=("pending:$k"); done
+for k in "${!fixed_ids[@]}"; do
+	c=${k%%:*}
+	fixed_named[$c]=$((${fixed_named[$c]:-0} + 1))
+	keys+=("fixed:$latest:$k")
+done
+for k in "${!pend_ids[@]}"; do
+	c=${k%%:*}
+	pend_named[$c]=$((${pend_named[$c]:-0} + 1))
+	keys+=("pending:$k")
+done
 # A component with only already-fixed ids is not pending
 for c in "${!pend_ver[@]}"; do
 	if [ -z "${pend_named[$c]:-}" ] && [ -z "${pend_plus[$c]:-}" ]; then unset "pend_ver[$c]"; fi
@@ -198,7 +223,8 @@ level=ok short=() detail=()
 fixed_comps=$(printf '%s\n' "${!fixed_named[@]}" "${!fixed_plus[@]}" | sed '/^$/d' | sort -u)
 if [ -n "$fixed_comps" ]; then
 	level=security
-	plus=0; if [ "${#fixed_plus[@]}" -gt 0 ]; then plus=1; fi
+	plus=0
+	if [ "${#fixed_plus[@]}" -gt 0 ]; then plus=1; fi
 	short+=("lgtm $latest fixes $(cve_phrase "$(count_ids "${!fixed_ids[@]}")" "$plus")")
 	items=()
 	for c in $fixed_comps; do items+=("$c ${next[$c]} ($(cve_phrase "${fixed_named[$c]:-0}" "${fixed_plus[$c]:-0}"))"); done
@@ -210,16 +236,17 @@ elif newer "$latest" "$pinned"; then
 	keys+=("lgtm:$latest")
 fi
 if [ "${#pend_ver[@]}" -gt 0 ]; then
-	plus=0; if [ "${#pend_plus[@]}" -gt 0 ]; then plus=1; fi
-	comps=$(printf '%s\n' "${!pend_ver[@]}" | sort)
+	plus=0
+	if [ "${#pend_plus[@]}" -gt 0 ]; then plus=1; fi
+	mapfile -t comps < <(printf '%s\n' "${!pend_ver[@]}" | sort)
 	# A security notice is never dropped from the status line, so it keeps to
 	# the one action (move the pin); what is still pending goes in the detail
 	if [ "$level" != security ]; then
 		level=pending
-		short+=("$(cve_phrase "$(count_ids "${!pend_ids[@]}")" "$plus") pending ($(join ', ' $comps))")
+		short+=("$(cve_phrase "$(count_ids "${!pend_ids[@]}")" "$plus") pending ($(join ', ' "${comps[@]}"))")
 	fi
 	items=()
-	for c in $comps; do items+=("$c ${pend_ver[$c]} ($(cve_phrase "${pend_named[$c]:-0}" "${pend_plus[$c]:-0}"))"); done
+	for c in "${comps[@]}"; do items+=("$c ${pend_ver[$c]} ($(cve_phrase "${pend_named[$c]:-0}" "${pend_plus[$c]:-0}"))"); done
 	detail+=("not in any otel-lgtm release yet: $(join ', ' "${items[@]}")")
 fi
 short_text=$(join ' · ' "${short[@]}")

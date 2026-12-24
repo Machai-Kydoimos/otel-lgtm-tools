@@ -56,11 +56,15 @@ for a in "$@"; do
 		sed -n '2,/^set -Eeuo/p' "$0" | sed '$d; s/^# \{0,1\}//'
 		exit 0
 		;;
-	-*) echo "unknown option: $a" >&2; exit 2 ;;
+	-*)
+		echo "unknown option: $a" >&2; exit 2
+		;;
 	*) version=${a#v} ;;
 	esac
 done
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: otel-lgtm-update [--dry-run] [--yes] VERSION   (e.g. 0.34.0)" >&2; exit 2; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+	echo "usage: otel-lgtm-update [--dry-run] [--yes] VERSION   (e.g. 0.34.0)" >&2; exit 2
+}
 
 say() { printf '\n== %s\n' "$*"; }
 # A failure after the stack changed must say how to undo it; exit does not fire ERR
@@ -172,7 +176,7 @@ prune() {
 	if [ -z "$list" ]; then
 		echo "   nothing to remove"
 	elif [ "$dry" = 1 ]; then
-		sed 's/^/   [dry-run] remove /' <<<"$list"
+		while read -r kind what; do echo "   [dry-run] remove $kind $what"; done <<<"$list"
 	else
 		while read -r kind what; do
 			case $kind in
@@ -214,7 +218,9 @@ before_loki=$(loki_today 2>/dev/null) || before_loki=''
 echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}"
 if [ "$dry" = 0 ] && [ "$yes" = 0 ]; then
 	read -r -p "   Update now? [y/N] " ans || ans=''
-	[[ $ans =~ ^[Yy] ]] || { echo "   nothing changed"; exit 1; }
+	[[ $ans =~ ^[Yy] ]] || {
+		echo "   nothing changed"; exit 1
+	}
 fi
 
 say "1/7 Pull $IMAGE:$version (the running stack is untouched)"
