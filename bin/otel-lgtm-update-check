@@ -267,7 +267,7 @@ if [ "${#new[@]}" -gt 0 ]; then
 	if [ "$level" = security ]; then urgency=critical; fi
 	body=$detail_text
 	case $level in
-	security | update) body+=$'\n'"Update: otel-lgtm-update $latest (pulls, backs up, restarts with a ~15 s gap, verifies; --dry-run to preview)" ;;
+	security | update) body+=$'\n'"Update: otel-lgtm-update $latest (pulls, backs up, restarts with a gap of a few seconds, verifies; --dry-run to preview)" ;;
 	pending) body+=$'\n'"Nothing to do yet: this turns red when an otel-lgtm release includes the fix." ;;
 	esac
 	if notify-send -a "otel-lgtm update check" -u "$urgency" "otel-lgtm: $short_text" "$body" 2>/dev/null; then
