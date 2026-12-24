@@ -12,7 +12,7 @@ refuse() {
 case "$*" in
 "--user daemon-reload" | "--user start otel-lgtm-update-check.service") ;;
 "--user start "* | "--user restart "* | "--user stop "*)
-	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then touch "$FAKE/hanging" && sleep 30; fi
+	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec sleep 30; fi # as in podman
 	[ -e "$FAKE/units/$3" ] || refuse "$@"
 	{
 		read -r file
