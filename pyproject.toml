@@ -8,6 +8,8 @@ dependencies = []
 [tool.pytest.ini_options]
 strict = true           # a misspelled setting or mark fails, where pytest would only warn
 testpaths = ["tests"]
+addopts = ["-m", "not rehearsal"]
+markers = ["rehearsal: on throwaway stacks under the real Podman and systemd, for minutes"]
 
 [dependency-groups]
 dev = [

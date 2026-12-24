@@ -27,8 +27,11 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   makes of the file.
 - Optional: `PROMETHEUS_EXTRA_ARGS` and `TEMPO_EXTRA_ARGS`, in that file or in a drop-in
   (`otel-lgtm.container.d/*.conf`).
-- Grafana without a login. The image allows that by default, as Admin (source); the scripts reach
-  Prometheus, Loki and Tempo through its `/api/datasources/proxy/uid/<uid>/`.
+- Grafana without a login. The image allows that by default, as Admin (source);
+  `otel-lgtm-update` reaches Prometheus, Loki and Tempo through its
+  `/api/datasources/proxy/uid/<uid>/`, and stops before it changes anything when it cannot.
+- `curl`, `jq`, `podman` and `sqlite3`. `cosign` 3 or later is optional: without it, the image's
+  signature is not checked.
 
 ## The image
 
@@ -65,9 +68,34 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 ## Counting traces
 
 - `/api/metrics/query?q={…} | count_over_time()&start=…&end=…` counts spans. A query may cover 24 h
-  at most, and a day without spans comes back without a `series` (tested on 0.44.0).
+  at most, and a day without spans comes back without a `series`, or with one that has no `value`
+  (tested on 0.44.0).
 - 364 of them on one connection take 0.6 s, with 11 days of traces. Asked again 20 s later for the
   same days, only the newest had changed: spans arrive when they end, so it had grown.
+- The newest 15 minutes (`query_backend_after`) are counted from Tempo's live store alone, and that
+  starts empty: a minute after a restart, 0 of 141 spans were counted. So `otel-lgtm-update` compares
+  the days up to an hour before.
+- After a start, Tempo says that it is ready within 2 s, but took 3 to 23 s to find its blocks. Until
+  then it counts 0, with status 200.
+- A span that is more than 2 minutes old when it arrives is filed under the time of its arrival
+  (`ingestion_time_range_slack`). Made-up old ones need another value there, in Tempo's
+  configuration file (tested).
+
+## What a restart loses
+
+- What is sent until the collector answers again: 6.4 to 6.7 s by the script's clock, 5.4 to 5.6 s
+  for made-up sessions that kept sending (measured in the rehearsal). Claude Code's metrics are
+  running totals, so the next ones make up for it. Whether it sends logs and traces again is not
+  known.
+- The newest traces. Tempo's live store finishes a block every 30 to 35 s, and only then writes it to
+  `/data/tempo/blocks`. The rest is in `/var/tempo/live-store`, which is not on the volume: of 912
+  spans that were all at least 10 s old, 738 were left after a restart (tested).
+- `-live-store.wal.path=/data/tempo/live-store/traces` in `TEMPO_EXTRA_ARGS` puts that on the volume.
+  Then the newest traces are back as soon as Tempo answers, also after an update from 0.43.0 to
+  0.44.0 and the way back (tested).
+- Even so, what the collector had not passed on yet is lost: it does that every 0.2 s, and the image
+  stops it together with Tempo. In 15 restarts under made-up sessions that kept sending, 12 of 1,438
+  accepted sendings were missing, none of them from more than 0.1 s before the stop.
 
 ## Quadlet
 
@@ -82,8 +110,8 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 
 ## Backups and rollback
 
-- The rollback commands were run as printed, from 0.44.0 back to 0.43.0 on a throwaway stack: data,
-  dashboards and retention were all there.
+- `uv run pytest -m rehearsal` updates throwaway stacks from 0.43.0 to 0.44.0 and goes back, once with
+  `--rollback` and once with the commands that its dry run prints. On 2026-12-24 data, dashboards and
+  retention were all there each time.
 - Grafana's database does not use a write-ahead log (checked in a backup), so putting back the one
   file is safe.
-- The restart left a gap of 6 to 7 seconds. The script's header says 10 to 15.

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# systemctl for the rehearsal: the real one, but only for the unit of the throwaway stack
+# $GUARD_STACK. Anything else is refused and noted down, which fails the rehearsal.
+set -euo pipefail
+
+case "$*" in
+"--user daemon-reload") ;;
+"--user start $GUARD_STACK.service" | "--user restart $GUARD_STACK.service" | "--user stop $GUARD_STACK.service") ;;
+*)
+	echo "systemctl $*" | tee -a "$GUARD_REFUSED" >&2
+	exit 97
+	;;
+esac
+PATH=${PATH#*:} exec systemctl "$@" # this folder comes first in PATH

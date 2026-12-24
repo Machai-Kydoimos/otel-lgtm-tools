@@ -6,21 +6,25 @@ and reviewed the rest of that script. What is done since then says so, with its 
 ## Questions for the owner
 
 1. **The problems below:** settled on 2026-12-24. All of them get fixed.
-2. **GitHub:** may the session create the public repository `Machai-Kydoimos/otel-lgtm-tools` and
-   push to it?
+2. **GitHub:** settled on 2026-12-24. The public repository `Machai-Kydoimos/otel-lgtm-tools` comes
+   last, after the full README and CI. Creating it and the first push still need the owner's OK.
 3. **Installing:** settled on 2026-12-24. `~/.local/bin` gets copies, made by `tools/install.sh`:
    with links, switching branches would change what the daily check runs.
 4. **Other people's setups:** settled on 2026-12-24. The names of the unit, volume and container and
    the ports were fixed in the script; now it reads them from the container file, so they need no
    settings, and the tests run the script itself.
-5. **Container file, retention drop-in, timer and service:** the owner left them out on 2026-12-22.
-   Should there be a made-up example, so that others can set this up?
+5. **Container file, retention drop-in, timer and service:** settled on 2026-12-24. The owner left
+   theirs out on 2026-12-22; the full README gets a made-up example, so that others can set this up.
 6. **Signatures:** settled on 2026-12-24. A check that fails stops the update; without `cosign` it
    only says so.
-7. **Backups:** they include Tempo's traces, now kept for a year instead of 14 days, so each backup
-   will grow. Is it still right to keep all of that, three times?
-8. **claude-statusline:** its README says that no update checker ships with it. Should it link here
-   once this is public?
+7. **Backups:** settled on 2026-12-24. They include Tempo's traces, now kept for a year instead of 14
+   days, so each will grow. The updater still keeps all of that, three times.
+8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it.
+   It gets a link to this repository once that is public.
+9. **Traces at a restart:** should the owner's drop-in get `-live-store.wal.path`, so that a restart
+   no longer loses the newest traces? See "What a restart loses" in docs/notes.md.
+10. **Metrics:** Prometheus keeps 15 days, its default, while Tempo keeps a year and Loki everything.
+    Is that intended? Some of the dashboard's charts cannot go back further.
 
 ## TODO
 
@@ -45,7 +49,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       that stops early leaves nothing.
 - [x] **3. Tempo's traces were not compared before and after.** Prometheus, Loki and Grafana were
       (step 6), so nobody would have noticed a new Tempo that cannot read the older traces. Fixed on
-      2026-12-24: it counts the spans of each day that Tempo keeps, and says which day has fewer.
+      2026-12-24: it counts the spans of each day that Tempo keeps, but for the last hour, and says
+      which day has fewer. The rehearsal showed why not the last hour: see "Counting traces" in
+      docs/notes.md.
 - [x] **4. Ctrl-C after the stack was changed printed no way back.** The ERR trap (line 135) does not
       see it. Fixed on 2026-12-24: it says how to go on, as after a failed check. A closed terminal
       shows nothing, but `--rollback` works from what is on the disk.
@@ -60,23 +66,23 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [x] **8. The check after re-pinning can pass for the wrong unit** (line 316). It looked for the
       release in everything that quadlet prints, and ignored `OTEL_LGTM_QUADLET`. Fixed on
       2026-12-24: it looks only at the command of this stack's unit.
-- [ ] Correct "about 10-15 s" in the header (line 20): see docs/notes.md.
+- [x] Correct "about 10-15 s" in the header (line 20): it is 6 to 7 s, measured in the rehearsal.
 
 ### The rest
 
-- [ ] Turn the throwaway stack in docs/tests-as-run.md into a script, then delete that file. Its dry
-      runs are tests since 2026-12-24 (tests/test_update.py). Ideas that have not been tried:
-  - Made-up telemetry sent over OTLP instead of the owner's backup.
-  - Stand-ins for `podman`, `systemctl` and `curl` that refuse every command naming the live unit,
-    container, volume or ports, so that a mistake fails the test instead of touching the live stack.
-  - One run could cover it all: an update that fails its last check, the printed rollback, then an
-    update that passes.
-- [ ] Write a test for each problem above together with its fix.
-- [ ] Review `otel-lgtm-update-check`. It has been read, not reviewed.
+- [x] Turn the throwaway stack in docs/tests-as-run.md into a script, then delete that file. Since
+      2026-12-24 `uv run pytest -m rehearsal` updates and rolls back two such stacks, with made-up
+      telemetry (tests/test_rehearsal.py), and the dry runs are tests (tests/test_update.py). The
+      file is still there: whether it goes is for the owner to say.
+- [x] Write a test for each problem above together with its fix.
+- [x] Review `otel-lgtm-update-check`. Done on 2026-12-24: it missed some of upstream's ways to mark
+      a security fix, and promised a longer gap than there is.
 - [ ] Set up CI once the repository is on GitHub. claude-statusline is the model: actions pinned by
       commit, read-only permissions, ShellCheck. The tests need Podman for its quadlet, which GitHub's
-      Ubuntu 26.04 runner has (5.7.0, on 2026-12-24). Find out whether it can run the throwaway
-      stack too.
-- [ ] Write a full README: requirements, a setup example (question 5), installing (question 3),
-      importing the dashboard.
-- [ ] Before the first push, look through the whole history for private data.
+      Ubuntu 26.04 runner has (5.7.0, on 2026-12-24). Find out whether it can run the rehearsal too.
+- [ ] Write a full README: requirements, a setup example (question 5), installing, importing the
+      dashboard. It has to name `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative`:
+      without it, Prometheus drops Claude Code's metrics and nothing says so.
+- [ ] Before the first push, look through the whole history for private data, and split commit
+      d6fd6da, "Add the Claude Code Usage dashboard": it also has nearly all of the docs that the
+      message of the next one, 9ba933a, describes.

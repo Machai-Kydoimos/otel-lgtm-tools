@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# podman for the rehearsal: the real one, but only for what belongs to the throwaway stack
+# $GUARD_STACK. Anything else is refused and noted down, which fails the rehearsal.
+set -euo pipefail
+
+refuse() {
+	echo "podman $*" | tee -a "$GUARD_REFUSED" >&2
+	exit 97
+}
+# This folder comes first in PATH, and the scripts have a HOME without any images
+real() { HOME=$GUARD_HOME PATH=${PATH#*:} podman "$@"; }
+
+case $1 in
+images) # those of a live stack are none of the updater's business here
+	real "$@" | grep -E "^($GUARD_IMAGE:(${GUARD_RELEASES// /|})|localhost/$GUARD_STACK:.*)$" || true
+	exit
+	;;
+pull) exit ;; # both releases are here, and a pull could replace what a live stack uses
+image) [ "$2" = exists ] || [ "$2" = inspect ] || refuse "$@" ;;
+run)
+	[ "$2" = --rm ] || refuse "$@"
+	for a in "$@"; do
+		case $a in -v | -v[=:]* | --volume* | --mount*) refuse "$@" ;; esac
+	done
+	;;
+exec) [ "$2" = "$GUARD_STACK" ] || refuse "$@" ;;
+tag) [[ $3 == "localhost/$GUARD_STACK:"* ]] || refuse "$@" ;;
+rmi) [[ $2 == "localhost/$GUARD_STACK:"* ]] || refuse "$@" ;;
+volume) [ "$2 $3" = "inspect $GUARD_STACK-data" ] || refuse "$@" ;;
+unshare)
+	while read -r volume; do
+		[ "$volume" = "$GUARD_STACK-data" ] || refuse "$@"
+	done < <(grep -oP '/volumes/\K[^/]*' <<<"$*")
+	;;
+*) refuse "$@" ;;
+esac
+real "$@"

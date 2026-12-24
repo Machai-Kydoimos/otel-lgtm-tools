@@ -16,7 +16,7 @@ rootless Podman, Quadlet and systemd:
 `tools/install.sh` copies the two scripts to `~/.local/bin`, and keeps the copies that it replaces.
 With `-n` it only shows what would change.
 
-They were written for one machine's setup, which [docs/notes.md](docs/notes.md) describes. The known
-problems are in [docs/todo.md](docs/todo.md): read them before you use the update script.
+They were written for one machine's setup. [docs/notes.md](docs/notes.md) says what they expect and
+what is known about the stack, and [docs/todo.md](docs/todo.md) what is still open.
 
 An unofficial project, not affiliated with Grafana Labs or Anthropic. [MIT license](LICENSE).

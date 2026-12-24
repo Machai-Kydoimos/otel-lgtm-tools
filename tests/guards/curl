@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# curl for the rehearsal: the real one, but only for the ports of the throwaway stack. Anything
+# else is refused and noted down, which fails the rehearsal. While the container file pins the
+# release $GUARD_FORGETFUL, Tempo looks as if it had lost the retention that this file sets.
+set -euo pipefail
+PATH=${PATH#*:} # this folder comes first in it
+
+for a in "$@"; do
+	case $a in
+	"http://$GUARD_GRAFANA/"* | "http://$GUARD_OTLP/"*) ;;
+	http://* | https://*)
+		echo "curl $*" | tee -a "$GUARD_REFUSED" >&2
+		exit 97
+		;;
+	esac
+done
+if [ -n "${GUARD_FORGETFUL:-}" ] && [[ $* == *"/tempo/status/config"* ]] && grep -q "^Image=.*:$GUARD_FORGETFUL$" "$OTEL_LGTM_QUADLET"; then
+	curl "$@" | sed 's/8760h0m0s/336h0m0s/'
+else
+	exec curl "$@"
+fi

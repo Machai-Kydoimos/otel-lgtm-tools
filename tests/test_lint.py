@@ -11,12 +11,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from machine import ROOT, STANDINS, command
+from machine import ROOT, command
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-SCRIPTS = tuple(sorted([*ROOT.glob("bin/*"), *ROOT.glob("tools/*"), *STANDINS.iterdir()]))
+FOLDERS = ("bin", "tools", "tests/standins", "tests/guards")
+SCRIPTS = tuple(path for folder in FOLDERS for path in sorted((ROOT / folder).iterdir()))
 LINTERS: dict[str, tuple[str | Path, ...]] = {
     "shellcheck": ("shellcheck", *SCRIPTS),
     "shfmt": ("shfmt", "--diff", *SCRIPTS),
