@@ -34,7 +34,10 @@ volume) # volume inspect NAME --format …
 	[ -d "$FAKE/volumes/$3" ] || refuse "$@"
 	echo "$FAKE/volumes/$3"
 	;;
-unshare) exec "${@:2}" ;;
+unshare)
+	"${@:2}"
+	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then touch "$FAKE/hanging" && sleep 30; fi
+	;;
 exec) # exec CONTAINER printenv NAME, or exec CONTAINER env
 	[ -e "$FAKE/containers/$2" ] || refuse "$@"
 	env=$FAKE/releases/$(<"$FAKE/containers/$2")/env

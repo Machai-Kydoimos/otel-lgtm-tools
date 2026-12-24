@@ -1,44 +1,53 @@
 #!/usr/bin/env bash
-# otel-lgtm-update — move the telemetry stack (Quadlet otel-lgtm.container) to
-# another grafana/otel-lgtm release, the way the first update was done by hand
-# on 2026-09-23:
-#   1. pull the new image while the old one keeps running (a restart that has
-#      to download first leaves Claude Code nowhere to send events for minutes)
-#   2. check the new image still honours what this setup relies on:
+# otel-lgtm-update — move a telemetry stack that runs from a Quadlet to another release
+# of grafana/otel-lgtm, and back again if that one is no good.
+#
+# Usage: otel-lgtm-update [--dry-run] [--yes] VERSION       e.g. otel-lgtm-update 0.34.0
+#        otel-lgtm-update [--dry-run] [--yes] --rollback
+#   --rollback  go back to the release before the last update
+#   --dry-run   run the read-only checks, print the changing steps, change nothing;
+#               with --rollback, print the commands that do it by hand
+#   --yes       do not ask before the restart
+#
+# An update:
+#   1. pulls the new image while the old one keeps running (a restart that has to
+#      download first leaves Claude Code nowhere to send events for minutes)
+#   2. checks that the new image still honors what this setup relies on:
 #      PROMETHEUS_EXTRA_ARGS; TEMPO_EXTRA_ARGS, whose flags the new Tempo must
 #      accept too (it exits on one it does not know, and the image then stops the
 #      whole stack); and the datasource uids that the dashboard, the status line
 #      and step 6 query. A dry run that has not pulled the image reads the files
 #      from the release's source on GitHub instead, which the image copies them
 #      from, and cannot try Tempo's flags
-#   3. back up Grafana, Prometheus, Loki and Tempo data; not Pyroscope's profiles,
+#   3. backs up Grafana, Prometheus, Loki and Tempo data; not Pyroscope's profiles,
 #      and not grafana/plugins: Grafana 13.2 copies its bundled plugins there at
 #      startup (567 MB of binaries next to ~1 MB of dashboards and settings).
 #      tar copies grafana.db while Grafana writes it, so the database also gets
 #      an SQLite snapshot, which is the copy a rollback restores
-#   4. tag the running image for rollback and re-pin the Quadlet (file backed up)
-#   5. reload and restart: about 10-15 s with no OTLP receiver
-#   6. verify release, Prometheus features, Tempo's retention, data and dashboards,
-#      then refresh the update notice so the status line stops asking. The data
+#   4. tags the running image for rollback and re-pins the Quadlet (file backed up)
+#   5. reloads and restarts: 6 to 7 s with no OTLP receiver
+#   6. verifies release, Prometheus features, Tempo's retention, data and dashboards,
+#      then refreshes the update notice so the status line stops asking. The data
 #      queries run at the baseline's moment both times, so before and after cover
 #      the same window
-#   7. prune what a rollback no longer needs: otel-lgtm release images other than
+#   7. prunes what a rollback no longer needs: otel-lgtm release images other than
 #      the new and the previous one, removed by name with podman rmi, which
 #      deletes an image once no name is left (podman untag given one name strips
 #      them all), and all but the newest 3 data backups and Quadlet copies
-#      (OTEL_LGTM_KEEP_BACKUPS)
-# Refuses downgrades (Grafana cannot run on a database a newer Grafana migrated;
-# restore a backup instead) and prints how to roll back, which for the same
-# reason puts Grafana's pre-update data back.
+#      (OTEL_LGTM_KEEP_BACKUPS). Updating to the release that already runs restarts
+#      and verifies it, and prunes nothing: the way back stays
 #
-# The stack it updates is that of ~/.config/containers/systemd/otel-lgtm.container, or of
+# Downgrades are refused: Grafana cannot run on a database that a newer one migrated. A
+# rollback puts Grafana's data from just before the update back for that reason. It unpacks
+# that beside today's, stops the stack, swaps the two, re-pins the Quadlet, starts and
+# verifies. Today's Grafana data is set aside, not deleted; Prometheus, Loki and Tempo
+# keep all they have; so does the Quadlet, but for the release. It goes back one release
+# and no further, since step 7 leaves no older image.
+#
+# The stack it works on is that of ~/.config/containers/systemd/otel-lgtm.container, or of
 # the file that OTEL_LGTM_QUADLET names. The unit, the container's name, the volume and
 # the ports are read from what quadlet makes of that file. Step 7 knows of no other stack,
 # though: it removes every otel-lgtm release image but this stack's two.
-#
-# Usage: otel-lgtm-update [--dry-run] [--yes] VERSION     e.g. otel-lgtm-update 0.34.0
-#   --dry-run  run the read-only checks, print the changing steps, change nothing
-#   --yes      do not ask before restarting
 set -Eeuo pipefail
 shopt -s inherit_errexit
 
@@ -46,12 +55,18 @@ QUADLET=${OTEL_LGTM_QUADLET:-$HOME/.config/containers/systemd/otel-lgtm.containe
 BACKUPS=${OTEL_LGTM_BACKUPS:-$HOME/.local/share/otel-lgtm-backups}
 KEEP_BACKUPS=${OTEL_LGTM_KEEP_BACKUPS:-3}
 IMAGE=docker.io/grafana/otel-lgtm
+STAMP='[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' # %F-%H%M%S, which sorts by time
 
-dry=0 yes=0 version=
+usage() {
+	echo "usage: otel-lgtm-update [--dry-run] [--yes] VERSION | --rollback   (VERSION e.g. 0.34.0)" >&2
+	exit 2
+}
+mode=update dry=0 yes=0 version=''
 for a in "$@"; do
 	case $a in
 	-n | --dry-run) dry=1 ;;
 	-y | --yes) yes=1 ;;
+	--rollback) mode=rollback ;;
 	-h | --help)
 		sed -n '2,/^set -Eeuo/p' "$0" | sed '$d; s/^# \{0,1\}//'
 		exit 0
@@ -62,15 +77,27 @@ for a in "$@"; do
 	*) version=${a#v} ;;
 	esac
 done
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-	echo "usage: otel-lgtm-update [--dry-run] [--yes] VERSION   (e.g. 0.34.0)" >&2; exit 2
-}
+case $mode:$version in
+rollback:) ;;
+rollback:*) usage ;;
+*) [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage ;;
+esac
+
+changed=0 stamp='' backup='' unpacked=''
 
 say() { printf '\n== %s\n' "$*"; }
-# A failure after the stack changed must say how to undo it; exit does not fire ERR
+# A failure after the stack changed must say how to go on; exit does not fire ERR
 die() {
 	echo "ERROR: $*" >&2
-	if [ "${changed:-0}" = 1 ]; then rollback_help >&2; fi
+	if [ "$changed" = 1 ]; then way_out >&2; fi
+	exit 1
+}
+# lost NAME FOLDER DETAIL: a data check failed
+lost() {
+	echo "ERROR: $1 lost data: $3" >&2
+	way_out >&2
+	echo "Should $1 still lack it then, its part of the backup can go back, with the service stopped:" >&2
+	echo "  podman unshare sh -c \"cd '$mnt' && mv $2 $2.damaged-$stamp && tar -xzf '${backup:-$back_data}' $2\"" >&2
 	exit 1
 }
 # Succeeds when version $1 is newer than $2
@@ -132,36 +159,94 @@ SESSIONS='count(count by (session_id) (max_over_time(claude_code_cost_usage_USD_
 SAMPLES='sum(count_over_time(claude_code_cost_usage_USD_total[3h]))'
 dashboards() { curl -fsS -m 10 "$G/api/search?type=dash-db" | jq 'length'; }
 
-changed=0 qbak='' backup='' grafana_db='' rollback='' mnt='' stamp=''
-rollback_help() {
-	echo
-	if [ -z "$qbak" ]; then
-		echo "The Quadlet was not changed (re-applied $version), so there is no older release to"
-		echo "roll back to; to retry: systemctl --user restart $UNIT. Data backup: $backup"
+# Pins release $1 in the Quadlet. A Quadlet that is a link stays one
+pin() { sed -i --follow-symlinks "s#^Image=$IMAGE:.*#Image=$IMAGE:$1#" "$QUADLET"; }
+# The copies of the Quadlet that updates made, oldest first. One made by hand, such as
+# .bak-2026-09-23, does not match
+copies() {
+	local f
+	for f in "$QUADLET".bak-*; do
+		if [[ ${f##*.bak-} =~ ^$STAMP$ ]]; then echo "$f"; fi
+	done | sort
+}
+# Where a rollback from release $1 goes: the newest of those copies is from the last
+# update, and the backup with its stamp has Grafana's data and the release of then. Sets
+# $back to that release, and back_* to its parts; or $no_way_back to what is missing
+way_back() {
+	local copy
+	back='' no_way_back='' back_data='' back_image=''
+	copy=$(copies | tail -n1)
+	if [ -z "$copy" ]; then
+		no_way_back="no update has left a copy of $QUADLET"
 		return
 	fi
-	# The backup holds no grafana/plugins, so the old Grafana starts on the plugins
-	# its own version bundles
-	echo "To roll back (the new Grafana may have migrated its database, which the old one"
-	echo "cannot run on, so Grafana's pre-update data goes back too):"
-	echo "  systemctl --user stop $UNIT"
-	echo "  cp -p '$qbak' '$QUADLET'"
-	echo "  podman unshare sh -c \"cd '$mnt' && mv grafana grafana.rolled-back-$stamp && tar -xzf '$backup' grafana && cp '$grafana_db' grafana/data/grafana.db\""
-	echo "  systemctl --user daemon-reload && systemctl --user start $UNIT"
-	echo "The previous image is also kept as $rollback. Delete $mnt/grafana.rolled-back-$stamp"
-	echo "once the old release runs. Prometheus, Loki and Tempo need no restore to roll back."
-	echo "If one was damaged, restore it with the service stopped, moving the damaged copy"
-	echo "aside rather than extracting over it (that mixes old and new WAL segments), e.g.:"
-	echo "  podman unshare sh -c \"cd '$mnt' && mv prometheus prometheus.damaged-$stamp && tar -xzf '$backup' prometheus\""
+	back_stamp=${copy##*.bak-}
+	for back_data in "$BACKUPS/$VOLUME"-v*-"$back_stamp".tar.gz; do break; done
+	back_db=${back_data%.tar.gz}.grafana.db
+	if [ ! -e "$back_data" ] || [ ! -e "$back_db" ]; then
+		no_way_back="the update of $back_stamp left a copy of the Quadlet, but its backup is not in $BACKUPS"
+		return
+	fi
+	back=${back_data#"$BACKUPS/$VOLUME-v"} back=${back%"-$back_stamp.tar.gz"}
+	if ! newer "$1" "$back"; then
+		no_way_back="the last update came from $back, and the Quadlet pins $1"
+	else
+		for back_image in "$IMAGE:$back" "$ROLLBACK_REPO:rollback-v$back" ''; do
+			if [ -z "$back_image" ] || podman image exists "$back_image"; then break; fi
+		done
+		[ -n "$back_image" ] || no_way_back="the image of $back is gone; to get it: podman pull $IMAGE:$back"
+	fi
+	if [ -n "$no_way_back" ]; then back=''; fi
+}
+# How to call this script again for the same stack
+again=${OTEL_LGTM_QUADLET:+OTEL_LGTM_QUADLET=$(printf '%q' "$QUADLET") }
+again+=${OTEL_LGTM_BACKUPS:+OTEL_LGTM_BACKUPS=$(printf '%q' "$BACKUPS") }$(printf '%q' "$0")
+# How to go on from here, for a stack that was changed
+way_out() {
+	echo
+	if [ "$mode" = rollback ]; then
+		if grep -qxF "Image=$IMAGE:$version" "$QUADLET"; then
+			echo "The Quadlet pins $version again, and Grafana's data of then is back. The stack's log says why"
+			echo "it does not run as it should: journalctl --user -u $UNIT"
+		else
+			echo "The rollback did not finish. To do it again: $again --rollback"
+		fi
+		return
+	fi
+	echo "To restart and check $version again (this deletes nothing): $again $version"
+	way_back "$version"
+	if [ -n "$back" ]; then
+		echo "To go back to $back, with Grafana's data of then: $again --rollback"
+	else
+		echo "There is no older release to go back to: $no_way_back"
+	fi
 }
 # A failure inside $(…) fires ERR in the subshell and again here; print once
-trap 'if [ "$changed" = 1 ] && [ "$BASHPID" = "$$" ]; then echo "FAILED after the stack was changed." >&2; rollback_help >&2; fi' ERR
+trap 'if [ "$changed" = 1 ] && [ "$BASHPID" = "$$" ]; then echo "FAILED after the stack was changed." >&2; way_out >&2; fi' ERR
+# Ctrl-C fires no ERR. The script then ends by the signal, as it would without this
+interrupted() {
+	trap - ERR "$1"
+	if [ "$changed" = 1 ]; then
+		printf '\nINTERRUPTED after the stack was changed.\n' >&2
+		way_out >&2
+	else
+		printf '\nInterrupted; the stack was not changed\n' >&2
+	fi
+	kill -s "$1" "$$"
+}
+trap 'interrupted INT' INT
+trap 'interrupted TERM' TERM
+# What a run must not leave when it stops early: half a backup, which would count as one,
+# or data unpacked for a rollback
+tidy() {
+	rm -f "${BACKUPS:?}/${VOLUME:?}"-v*.partial
+	if [ -n "$unpacked" ] && [ -e "$unpacked" ]; then podman unshare rm -rf "${unpacked:?}"; fi
+}
 
 # stale DATA_KEEP QUADLET_KEEP: what a rollback no longer needs, one "image NAME" or
 # "file PATH" a line: otel-lgtm release images other than $version's and $old's,
 # all but the newest DATA_KEEP data backups (a tarball and its grafana.db snapshot
-# share a stamp) and all but the newest QUADLET_KEEP Quadlet copies. The stamps
-# (%F-%H%M%S) sort by time; the hand-made .bak-DATE copies do not match.
+# share a stamp) and all but the newest QUADLET_KEEP Quadlet copies
 stale() {
 	local name v s f
 	podman images --format '{{.Repository}}:{{.Tag}}' | while read -r name; do
@@ -171,27 +256,27 @@ stale() {
 		if [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$v" != "$version" ] && [ "$v" != "$old" ]; then echo "image $name"; fi
 	done
 	for f in "$BACKUPS/$VOLUME"-v*; do
-		if [[ ${f##*/} =~ ^$VOLUME-v[0-9.]+-([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6})\.(tar\.gz|grafana\.db)$ ]]; then echo "${BASH_REMATCH[1]}"; fi
+		if [[ ${f##*/} =~ ^$VOLUME-v[0-9.]+-($STAMP)\.(tar\.gz|grafana\.db)$ ]]; then echo "${BASH_REMATCH[1]}"; fi
 	done | sort -ru | tail -n +$(($1 + 1)) | while read -r s; do
 		for f in "$BACKUPS/$VOLUME"-v*-"$s".tar.gz "$BACKUPS/$VOLUME"-v*-"$s".grafana.db; do
 			if [ -e "$f" ]; then echo "file $f"; fi
 		done
 	done
-	for f in "$QUADLET".bak-*; do
-		if [[ ${f##*.bak-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]]; then echo "$f"; fi
-	done | sort -r | tail -n +$(($2 + 1)) | sed 's/^/file /'
+	copies | sort -r | tail -n +$(($2 + 1)) | sed 's/^/file /'
 }
 # Step 7. Best effort: the update is done by then, so a failure here only warns. A
 # dry run lists instead; this run's own backup and Quadlet copy will be among the
 # newest then, so one fewer of the existing ones stays.
 prune() {
-	local list kind what keep=$KEEP_BACKUPS qkeep=$KEEP_BACKUPS
+	local list kind what keep=$KEEP_BACKUPS
 	say "7/7 Prune what a rollback no longer needs"
-	if [ "$dry" = 1 ]; then
-		keep=$((keep - 1))
-		[ "$old_tag" = "$version" ] || qkeep=$((qkeep - 1))
+	# The previous release is then an earlier update's, which stale does not know
+	if [ "$old" = "$version" ]; then
+		echo "   nothing: $version ran already, so the way back is still that of the update to it"
+		return
 	fi
-	list=$(stale "$keep" "$qkeep")
+	if [ "$dry" = 1 ]; then keep=$((keep - 1)); fi
+	list=$(stale "$keep" "$keep")
 	if [ -z "$list" ]; then
 		echo "   nothing to remove"
 	elif [ "$dry" = 1 ]; then
@@ -206,6 +291,172 @@ prune() {
 	fi
 }
 
+# Asks before the restart, unless --yes was given
+confirm() {
+	local ans
+	[ "$yes" = 0 ] || return 0
+	read -r -p "   $1 [y/N] " ans || ans=''
+	[[ $ans =~ ^[Yy] ]] || {
+		echo "   nothing changed"; exit 1
+	}
+}
+# What the data checks compare with, read before anything changes
+baseline() {
+	asof=$(date +%s)
+	midnight=$(date -d "$(date -d "@$asof" +%F)" +%s)
+	before_sessions=$(prom "$SESSIONS" 2>/dev/null) || before_sessions=''
+	before_samples=$(prom "$SAMPLES" 2>/dev/null) || before_samples=''
+	before_dash=$(dashboards 2>/dev/null) || before_dash=''
+	before_loki=$(loki_today 2>/dev/null) || before_loki=''
+	echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}"
+}
+# Checks that image $1, of release $version, honors what this setup relies on
+check_image() {
+	local from src prom_sh tempo_sh datasources tempo_flags rc said uids u
+	if podman image exists "$1"; then
+		from="the image"
+		prom_sh=$(podman run --rm --entrypoint cat "$1" /otel-lgtm/run-prometheus.sh) ||
+			die "cannot read /otel-lgtm/run-prometheus.sh from the image of $version; nothing changed"
+		tempo_sh=$(podman run --rm --entrypoint cat "$1" /otel-lgtm/run-tempo.sh) ||
+			die "cannot read /otel-lgtm/run-tempo.sh from the image of $version; nothing changed"
+		datasources=$(podman run --rm --entrypoint sh "$1" -c 'cat /otel-lgtm/grafana/conf/provisioning/datasources/*.yaml') ||
+			die "cannot read the Grafana datasource provisioning of $version; nothing changed"
+	else # a dry run: step 1 has pulled it otherwise
+		from="the v$version source on GitHub"
+		src=https://raw.githubusercontent.com/grafana/docker-otel-lgtm/v$version/docker
+		prom_sh=$(curl -fsSL -m 20 "$src/run-prometheus.sh") && tempo_sh=$(curl -fsSL -m 20 "$src/run-tempo.sh") &&
+			datasources=$(curl -fsSL -m 20 "$src/grafana-datasources.yaml") ||
+			from=''
+	fi
+	if [ -z "$from" ]; then
+		echo "   [dry-run] could not read the v$version source on GitHub, so not checked; the update checks the image"
+	else
+		if [ -n "$(setting PROMETHEUS_EXTRA_ARGS)" ]; then
+			grep -q PROMETHEUS_EXTRA_ARGS <<<"$prom_sh" ||
+				die "otel-lgtm $version ignores PROMETHEUS_EXTRA_ARGS, which the Quadlet sets; nothing changed"
+			echo "   PROMETHEUS_EXTRA_ARGS: still passed to Prometheus"
+		fi
+		if [ -n "$tempo_args" ]; then
+			grep -q TEMPO_EXTRA_ARGS <<<"$tempo_sh" ||
+				die "otel-lgtm $version ignores TEMPO_EXTRA_ARGS, which the Quadlet sets; nothing changed"
+			echo "   TEMPO_EXTRA_ARGS: still passed to Tempo ($tempo_args)"
+			if [ "$from" = "the image" ]; then
+				# -version comes last: Tempo reads all its flags first and exits with 2 on one
+				# it refuses. Split as run-tempo.sh does
+				read -ra tempo_flags <<<"$tempo_args"
+				rc=0
+				said=$(podman run --rm --network none --entrypoint /otel-lgtm/tempo/tempo "$1" "${tempo_flags[@]}" -version 2>&1) || rc=$?
+				case $rc in
+				0) echo "   its Tempo accepts it" ;;
+				2) die "the Tempo of $version refuses TEMPO_EXTRA_ARGS: ${said%%$'\n'*}; nothing changed" ;;
+				*) echo "   could not try it on its Tempo (exit $rc: ${said%%$'\n'*})" ;;
+				esac
+			else
+				echo "   [dry-run] the update also tries it on its Tempo"
+			fi
+		fi
+		uids=$(sed -n 's/^ *uid: *//p' <<<"$datasources" | sort -u | paste -sd' ' -)
+		for u in prometheus loki tempo; do
+			[[ " $uids " == *" $u "* ]] || die "otel-lgtm $version provisions no Grafana datasource uid '$u' (the dashboard, the status line or step 6 uses it); nothing changed"
+		done
+		echo "   datasource uids: $uids (read from $from)"
+	fi
+}
+# bring_up COMMAND: has systemd start or restart the unit, and waits for the collector,
+# which stopped receiving at $gone
+bring_up() {
+	systemctl --user daemon-reload
+	systemctl --user "$1" "$UNIT"
+	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null "$OTLP/v1/logs" ||
+		die "the collector is not answering on ${OTLP#http://} after 2 minutes"
+	echo "   collector receiving again after $(awk -v a="$gone" -v b="$(date +%s.%N)" 'BEGIN {printf "%.1f", b - a}') s"
+}
+# Checks that $version runs as the Quadlet sets it up and has all the data of the baseline
+verify() {
+	local u running want features f tempo_config keeps after_sessions after_samples after_dash after_loki
+	for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
+		curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
+	done
+	running=$(podman exec "$CONTAINER" printenv LGTM_VERSION)
+	[ "${running#v}" = "$version" ] || die "the container runs $running, not $version"
+	echo "   running $running: $(podman exec "$CONTAINER" env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
+	want=$(setting PROMETHEUS_EXTRA_ARGS | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
+	features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
+	for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
+	echo "   Prometheus features: $features"
+	# The backend worker's value is the one that deletes; the scheduler's look-alike does nothing
+	tempo_config=$(curl -fsS -m 10 "$PROXY/tempo/status/config")
+	keeps=$(awk '/^[^ ]/ {ours = $1 == "backend_worker:"} ours && $1 == "block_retention:" {print $2}' <<<"$tempo_config")
+	want=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || want=''
+	if [ -z "$keeps" ]; then
+		echo "   Tempo's config page shows no retention for the backend worker; check it by hand (wanted: ${want:-the default})"
+	else
+		[ -z "$want" ] || [ "$(seconds "$keeps")" = "$(seconds "$want")" ] ||
+			die "Tempo keeps traces for $keeps, not the $want that the Quadlet sets, and deletes older ones within the hour"
+		echo "   Tempo keeps traces for $keeps"
+	fi
+	after_sessions=$(prom "$SESSIONS")
+	after_samples=$(prom "$SAMPLES")
+	after_dash=$(dashboards)
+	after_loki=$(loki_today)
+	[ -z "$before_sessions" ] || [ "$after_sessions" -ge "$before_sessions" ] || lost Prometheus prometheus "$before_sessions sessions before, $after_sessions after"
+	[ -z "$before_samples" ] || [ "$after_samples" -ge "$before_samples" ] || lost Prometheus prometheus "$before_samples cost samples in the 3 h before the baseline, $after_samples after"
+	# A rollback brings back the dashboards of then, which may be fewer
+	[ "$mode" = rollback ] || [ -z "$before_dash" ] || [ "$after_dash" -ge "$before_dash" ] || die "Grafana lost dashboards: $before_dash before, $after_dash after"
+	[ -z "$before_loki" ] || awk -v a="$after_loki" -v b="$before_loki" 'BEGIN {exit !(a >= b)}' || lost Loki loki "today \$$before_loki before, \$$after_loki after"
+	echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?})"
+}
+# Has the update check look again, so that the status line stops asking
+refresh_notice() {
+	if systemctl --user start otel-lgtm-update-check.service 2>/dev/null; then
+		echo "   update notice refreshed: $(cut -d'|' -f1,2 "${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice" 2>/dev/null)"
+	else
+		echo "   update check failed; the daily timer will retry"
+	fi
+}
+# The commands that roll_back runs, but for its checks
+by_hand() {
+	[ "$back_image" = "$IMAGE:$version" ] || echo "  podman tag $back_image $IMAGE:$version"
+	echo "  systemctl --user stop $UNIT"
+	echo "  podman unshare sh -c \"cd '$mnt' && mv grafana grafana.rolled-back-$stamp && tar --exclude='grafana/data/grafana.db*' -xzf '$back_data' grafana && cp '$back_db' grafana/data/grafana.db\""
+	echo "  sed -i --follow-symlinks 's#^Image=.*#Image=$IMAGE:$version#' '$QUADLET'"
+	echo "  systemctl --user daemon-reload && systemctl --user start $UNIT"
+}
+# Goes back to $version with Grafana's data of then. All that can fail for lack of space or
+# a bad archive comes first, while the stack still runs. Left halfway, it can start over
+roll_back() {
+	local aside=grafana.rolled-back-$stamp
+	say "1/3 Unpack Grafana's data of $when beside today's"
+	unpacked=$mnt/rolling-back-$stamp
+	trap tidy EXIT
+	# The live copy of the database in the archive may be torn, and a journal next to it
+	# would be applied to the snapshot
+	{
+		podman unshare mkdir "$unpacked" &&
+			podman unshare tar -C "$unpacked" --exclude='grafana/data/grafana.db*' -xzf "$back_data" grafana &&
+			podman unshare cp "$back_db" "$unpacked/grafana/data/grafana.db"
+	} || die "could not unpack $back_data; nothing changed"
+	echo "   unpacked"
+
+	say "2/3 Stop, swap the two, re-pin the Quadlet, start (Claude Code has nowhere to send events meanwhile)"
+	[ "$back_image" = "$IMAGE:$version" ] || podman tag "$back_image" "$IMAGE:$version"
+	gone=$(date +%s.%N)
+	changed=1
+	systemctl --user stop "$UNIT"
+	if [ -e "$mnt/grafana" ]; then podman unshare mv "$mnt/grafana" "$mnt/$aside"; fi
+	podman unshare mv "$unpacked/grafana" "$mnt/grafana"
+	podman unshare rmdir "$unpacked"
+	pin "$version"
+	bring_up start
+
+	say "3/3 Verify"
+	verify
+	refresh_notice
+	echo
+	echo "Done: otel-lgtm $version is running again. Grafana's data of $old is set aside; to delete it:"
+	echo "  podman unshare rm -r '$mnt/$aside'"
+}
+
 say "Pre-flight"
 [ "$(grep -c "^Image=$IMAGE:" "$QUADLET")" = 1 ] || die "expected exactly one 'Image=$IMAGE:…' line in $QUADLET"
 old_tag=$(sed -n "s#^Image=$IMAGE:##p" "$QUADLET")
@@ -215,9 +466,9 @@ if [[ ! $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 		sed -n 's/^LGTM_VERSION=v\{0,1\}//p') || true
 fi
 old=${old:-$old_tag}
-echo "   pinned: $old_tag (release $old)  ->  $version"
-if [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$old" "$version"; then
-	die "refusing to downgrade $old -> $version: Grafana cannot run on a database a newer Grafana migrated; restore a backup instead"
+echo "   pinned: $old_tag (release $old)${version:+  ->  $version}"
+if [ "$mode" = update ] && [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$old" "$version"; then
+	die "refusing to downgrade $old -> $version: Grafana cannot run on a database that a newer Grafana migrated. To go back one release, with Grafana's data of then: $again --rollback"
 fi
 made=$(generated)
 [ -n "$made" ] || die "quadlet makes no unit of $QUADLET"
@@ -234,25 +485,44 @@ PROXY=$G/api/datasources/proxy/uid
 ROLLBACK_REPO=localhost/${UNIT%.service}
 echo "   stack: $UNIT, container $CONTAINER, volume $VOLUME, Grafana on ${G#http://}"
 tempo_args=$(setting TEMPO_EXTRA_ARGS)
-curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
-	die "no image $IMAGE:$version on Docker Hub"
 command -v sqlite3 >/dev/null || die "sqlite3 is needed to snapshot Grafana's database (dnf install sqlite)"
 [[ $KEEP_BACKUPS =~ ^[1-9][0-9]*$ ]] || die "OTEL_LGTM_KEEP_BACKUPS must be 1 or more (the newest backup is the rollback's)"
+mnt=$(podman volume inspect "$VOLUME" --format '{{.Mountpoint}}')
 sessions=$(pgrep -fc '(^|/)claude( |$)' || true)
 echo "   running Claude Code processes: $sessions (whatever they send during the restart is lost)"
-asof=$(date +%s)
-midnight=$(date -d "$(date -d "@$asof" +%F)" +%s)
-before_sessions=$(prom "$SESSIONS" 2>/dev/null) || before_sessions=''
-before_samples=$(prom "$SAMPLES" 2>/dev/null) || before_samples=''
-before_dash=$(dashboards 2>/dev/null) || before_dash=''
-before_loki=$(loki_today 2>/dev/null) || before_loki=''
-echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}"
-if [ "$dry" = 0 ] && [ "$yes" = 0 ]; then
-	read -r -p "   Update now? [y/N] " ans || ans=''
-	[[ $ans =~ ^[Yy] ]] || {
-		echo "   nothing changed"; exit 1
-	}
+
+if [ "$mode" = rollback ]; then
+	stamp=$(date +%F-%H%M%S)
+	way_back "$old"
+	[ -n "$back" ] || die "cannot go back: $no_way_back"
+	version=$back
+	when="${back_stamp:0:10} ${back_stamp:11:2}:${back_stamp:13:2}"
+	tar -tzf "$back_data" grafana >/dev/null || die "cannot read Grafana's data in $back_data; nothing changed"
+	[ "$(sqlite3 -readonly "$back_db" 'pragma quick_check' 2>&1)" = ok ] || die "the database in $back_db is damaged; nothing changed"
+	echo "   the backup of $when is complete and readable"
+	if ! diff -q <(grep -v '^Image=' "$QUADLET.bak-$back_stamp") <(grep -v '^Image=' "$QUADLET") >/dev/null; then
+		echo "   the Quadlet has other changes since then, which stay; as it was: $QUADLET.bak-$back_stamp"
+	fi
+	check_image "$back_image"
+	baseline
+	if [ "$dry" = 1 ]; then
+		say "The commands to go from $old back to $version by hand"
+		by_hand
+		exit 0
+	fi
+	echo
+	echo "   $old back to $version, which you ran until the update of $when"
+	echo "   Dashboards and Grafana settings go back to that moment; today's are set aside, not deleted"
+	echo "   Metrics, logs and traces stay as they are"
+	confirm "Roll back now?"
+	roll_back
+	exit 0
 fi
+
+curl -fs -m 20 -o /dev/null "https://hub.docker.com/v2/repositories/grafana/otel-lgtm/tags/$version" ||
+	die "no image $IMAGE:$version on Docker Hub"
+baseline
+if [ "$dry" = 0 ]; then confirm "Update now?"; fi
 
 say "1/7 Pull $IMAGE:$version (the running stack is untouched)"
 if [ "$dry" = 1 ]; then echo "   [dry-run] podman pull $IMAGE:$version"; else
@@ -260,102 +530,60 @@ if [ "$dry" = 1 ]; then echo "   [dry-run] podman pull $IMAGE:$version"; else
 	echo "   pulled"
 fi
 
-say "2/7 Check the new image honours what this setup relies on"
-if podman image exists "$IMAGE:$version"; then
-	from="the image"
-	prom_sh=$(podman run --rm --entrypoint cat "$IMAGE:$version" /otel-lgtm/run-prometheus.sh) ||
-		die "cannot read /otel-lgtm/run-prometheus.sh from the new image; nothing changed"
-	tempo_sh=$(podman run --rm --entrypoint cat "$IMAGE:$version" /otel-lgtm/run-tempo.sh) ||
-		die "cannot read /otel-lgtm/run-tempo.sh from the new image; nothing changed"
-	datasources=$(podman run --rm --entrypoint sh "$IMAGE:$version" -c 'cat /otel-lgtm/grafana/conf/provisioning/datasources/*.yaml') ||
-		die "cannot read the new image's Grafana datasource provisioning; nothing changed"
-else # a dry run: step 1 has pulled it otherwise
-	from="the v$version source on GitHub"
-	src=https://raw.githubusercontent.com/grafana/docker-otel-lgtm/v$version/docker
-	prom_sh=$(curl -fsSL -m 20 "$src/run-prometheus.sh") && tempo_sh=$(curl -fsSL -m 20 "$src/run-tempo.sh") &&
-		datasources=$(curl -fsSL -m 20 "$src/grafana-datasources.yaml") ||
-		from=''
-fi
-if [ -z "$from" ]; then
-	echo "   [dry-run] could not read the v$version source on GitHub, so not checked; the update checks the image"
-else
-	if [ -n "$(setting PROMETHEUS_EXTRA_ARGS)" ]; then
-		grep -q PROMETHEUS_EXTRA_ARGS <<<"$prom_sh" ||
-			die "the new image ignores PROMETHEUS_EXTRA_ARGS, which the Quadlet sets; nothing changed"
-		echo "   PROMETHEUS_EXTRA_ARGS: still passed to Prometheus"
-	fi
-	if [ -n "$tempo_args" ]; then
-		grep -q TEMPO_EXTRA_ARGS <<<"$tempo_sh" ||
-			die "the new image ignores TEMPO_EXTRA_ARGS, which the Quadlet sets; nothing changed"
-		echo "   TEMPO_EXTRA_ARGS: still passed to Tempo ($tempo_args)"
-		if [ "$from" = "the image" ]; then
-			# -version comes last: Tempo reads all its flags first and exits with 2 on one
-			# it refuses. Split as run-tempo.sh does
-			read -ra tempo_flags <<<"$tempo_args"
-			rc=0
-			said=$(podman run --rm --network none --entrypoint /otel-lgtm/tempo/tempo "$IMAGE:$version" "${tempo_flags[@]}" -version 2>&1) || rc=$?
-			case $rc in
-			0) echo "   the new Tempo accepts it" ;;
-			2) die "the new Tempo refuses TEMPO_EXTRA_ARGS: ${said%%$'\n'*}; nothing changed" ;;
-			*) echo "   could not try it on the new Tempo (exit $rc: ${said%%$'\n'*})" ;;
-			esac
-		else
-			echo "   [dry-run] the update also tries it on the new Tempo"
-		fi
-	fi
-	uids=$(sed -n 's/^ *uid: *//p' <<<"$datasources" | sort -u | paste -sd' ' -)
-	for u in prometheus loki tempo; do
-		[[ " $uids " == *" $u "* ]] || die "the new image provisions no Grafana datasource uid '$u' (the dashboard, the status line or step 6 uses it); nothing changed"
-	done
-	echo "   datasource uids: $uids (read from $from)"
-fi
+say "2/7 Check the new image honors what this setup relies on"
+check_image "$IMAGE:$version"
 
 say "3/7 Back up Grafana, Prometheus, Loki and Tempo data"
-mnt=$(podman volume inspect "$VOLUME" --format '{{.Mountpoint}}')
 stamp=$(date +%F-%H%M%S)
 dirs=()
 for d in grafana prometheus loki tempo; do if [ -e "$mnt/$d" ]; then dirs+=("$d"); fi; done
 db=$mnt/grafana/data/grafana.db
 podman unshare test -f "$db" || die "no Grafana database at $db; nothing changed"
+backup=$BACKUPS/$VOLUME-v$old-$stamp.tar.gz
+grafana_db=$BACKUPS/$VOLUME-v$old-$stamp.grafana.db
 if [ "$dry" = 1 ]; then
-	echo "   [dry-run] podman unshare tar -C $mnt --exclude=grafana/plugins -czf $BACKUPS/$VOLUME-v$old-$stamp.tar.gz ${dirs[*]}"
-	echo "   [dry-run] podman unshare sqlite3 'file:$db?mode=ro' \".backup '$BACKUPS/$VOLUME-v$old-$stamp.grafana.db'\""
+	echo "   [dry-run] podman unshare tar -C $mnt --exclude=grafana/plugins -czf $backup ${dirs[*]}"
+	echo "   [dry-run] podman unshare sqlite3 'file:$db?mode=ro' \".backup '$grafana_db'\""
 else
-	backup=$BACKUPS/$VOLUME-v$old-$stamp.tar.gz
-	grafana_db=$BACKUPS/$VOLUME-v$old-$stamp.grafana.db
 	mkdir -p "$BACKUPS"
+	# Neither file gets its name before both are complete: a half backup would count as
+	# one, and push out a good one
+	trap tidy EXIT
 	# tar exit 1 means a file changed while it was read, as the WAL segments do. The
 	# one file that has to be consistent, Grafana's database, gets its own snapshot.
 	rc=0
-	podman unshare tar -C "$mnt" --warning=no-file-changed --exclude=grafana/plugins -czf "$backup" "${dirs[@]}" || rc=$?
+	podman unshare tar -C "$mnt" --warning=no-file-changed --exclude=grafana/plugins -czf "$backup.partial" "${dirs[@]}" || rc=$?
 	[ "$rc" -le 1 ] || die "backup failed (tar exit $rc); nothing changed"
-	podman unshare sqlite3 "file:$db?mode=ro" ".backup '$grafana_db'" ||
+	podman unshare sqlite3 "file:$db?mode=ro" ".backup '$grafana_db.partial'" ||
 		die "could not snapshot Grafana's database; nothing changed"
+	mv "$grafana_db.partial" "$grafana_db"
+	mv "$backup.partial" "$backup"
 	echo "   $(du -h "$backup" | cut -f1)  $backup"
 	echo "   $(du -h "$grafana_db" | cut -f1)  $grafana_db (consistent copy of grafana.db)"
 fi
 
 say "4/7 Tag the running image for rollback, re-pin the Quadlet"
-rollback=$ROLLBACK_REPO:rollback-v$old
+kept_as=$ROLLBACK_REPO:rollback-v$old
 if [ "$dry" = 1 ]; then
-	echo "   [dry-run] podman tag $IMAGE:$old_tag $rollback"
+	echo "   [dry-run] podman tag $IMAGE:$old_tag $kept_as"
 	[ "$old_tag" = "$version" ] || echo "   [dry-run] back up $QUADLET, set Image=$IMAGE:$version"
 else
-	podman tag "$IMAGE:$old_tag" "$rollback" || die "could not tag the running image for rollback; nothing changed"
-	echo "   previous image kept as $rollback"
+	podman tag "$IMAGE:$old_tag" "$kept_as" || die "could not tag the running image for rollback; nothing changed"
+	echo "   running image kept as $kept_as"
 	if [ "$old_tag" = "$version" ]; then
 		echo "   already pinned to $version: re-applying (restart and verify only)"
 	else
-		qbak=$QUADLET.bak-$stamp
-		cp -p "$QUADLET" "$qbak"
+		cp -p "$QUADLET" "$QUADLET.bak-$stamp"
 		changed=1
-		sed -i "s#^Image=$IMAGE:.*#Image=$IMAGE:$version#" "$QUADLET"
+		pin "$version"
+		# Not a copy to leave behind: --rollback would take it for the last update's
 		[[ "$(generated) " == *" $IMAGE:$version "* ]] || {
-			cp -p "$qbak" "$QUADLET"
+			cp -p "$QUADLET.bak-$stamp" "$QUADLET"
+			rm "$QUADLET.bak-$stamp"
 			changed=0
 			die "with $version pinned, quadlet makes no unit that runs it (does a drop-in set Image= too?); restored $QUADLET"
 		}
-		echo "   $QUADLET now pins $version (was $old_tag; copy at $qbak)"
+		echo "   $QUADLET now pins $version (was $old_tag; copy at $QUADLET.bak-$stamp)"
 	fi
 fi
 
@@ -364,12 +592,8 @@ if [ "$dry" = 1 ]; then
 	echo "   [dry-run] systemctl --user daemon-reload && systemctl --user restart $UNIT"
 else
 	changed=1
-	t0=$(date +%s.%N)
-	systemctl --user daemon-reload
-	systemctl --user restart "$UNIT"
-	curl --retry 120 --retry-delay 1 --retry-all-errors -s -o /dev/null "$OTLP/v1/logs" ||
-		die "the collector is not answering on ${OTLP#http://} after 2 minutes"
-	echo "   collector receiving again after $(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN {printf "%.1f", b - a}') s"
+	gone=$(date +%s.%N)
+	bring_up restart
 fi
 
 say "6/7 Verify"
@@ -378,42 +602,10 @@ if [ "$dry" = 1 ]; then
 	prune || echo "   could not list what pruning would remove" >&2
 	exit 0
 fi
-for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
-	curl --retry 90 --retry-delay 2 --retry-all-errors -fs -o /dev/null "$u" || die "$u not ready after 3 minutes"
-done
-running=$(podman exec "$CONTAINER" printenv LGTM_VERSION)
-[ "${running#v}" = "$version" ] || die "the container runs $running, not $version"
-echo "   running $running: $(podman exec "$CONTAINER" env | sed -n 's/^\(GRAFANA\|PROMETHEUS\|LOKI\|TEMPO\|PYROSCOPE\)_VERSION=/\L\1 /p' | paste -sd, - | sed 's/,/, /g')"
-want=$(setting PROMETHEUS_EXTRA_ARGS | grep -o 'enable-feature=[^ ]*' | cut -d= -f2 | tr ',' ' ') || want=''
-features=$(curl -fsS -m 10 "$PROXY/prometheus/api/v1/status/flags" | jq -r '.data["enable-feature"]')
-for f in $want; do [[ ",$features," == *",$f,"* ]] || die "Prometheus is not running with --enable-feature=$f"; done
-echo "   Prometheus features: $features"
-# The backend worker's value is the one that deletes; the scheduler's look-alike does nothing
-tempo_config=$(curl -fsS -m 10 "$PROXY/tempo/status/config")
-keeps=$(awk '/^[^ ]/ {ours = $1 == "backend_worker:"} ours && $1 == "block_retention:" {print $2}' <<<"$tempo_config")
-want=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || want=''
-if [ -z "$keeps" ]; then
-	echo "   Tempo's config page shows no retention for the backend worker; check it by hand (wanted: ${want:-the default})"
-else
-	[ -z "$want" ] || [ "$(seconds "$keeps")" = "$(seconds "$want")" ] ||
-		die "Tempo keeps traces for $keeps, not the $want that the Quadlet sets, and deletes older ones within the hour"
-	echo "   Tempo keeps traces for $keeps"
-fi
-after_sessions=$(prom "$SESSIONS")
-after_samples=$(prom "$SAMPLES")
-after_dash=$(dashboards)
-after_loki=$(loki_today)
-[ -z "$before_sessions" ] || [ "$after_sessions" -ge "$before_sessions" ] || die "Prometheus lost data: $before_sessions sessions before, $after_sessions after"
-[ -z "$before_samples" ] || [ "$after_samples" -ge "$before_samples" ] || die "Prometheus lost recent data: $before_samples cost samples in the 3 h before the baseline, $after_samples after"
-[ -z "$before_dash" ] || [ "$after_dash" -ge "$before_dash" ] || die "Grafana lost dashboards: $before_dash before, $after_dash after"
-[ -z "$before_loki" ] || awk -v a="$after_loki" -v b="$before_loki" 'BEGIN {exit !(a >= b)}' || die "Loki lost data: today \$$before_loki before, \$$after_loki after"
-echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?})"
-if systemctl --user start otel-lgtm-update-check.service 2>/dev/null; then
-	echo "   update notice refreshed: $(cut -d'|' -f1,2 "${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice" 2>/dev/null)"
-else
-	echo "   update check failed; the daily timer will retry"
-fi
+verify
+refresh_notice
 prune || echo "   pruning stopped early; the update itself is done" >&2
 echo
 echo "Done: otel-lgtm $version is running."
-rollback_help
+way_back "$version"
+if [ -n "$back" ]; then echo "To go back to $back, with Grafana's data of then: $again --rollback"; fi

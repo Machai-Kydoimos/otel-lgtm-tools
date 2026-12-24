@@ -35,23 +35,22 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 
 ### Problems in the updater, most serious first
 
-- [ ] **1. Running it again for the pinned release deletes the way back.** That happens after an
-      update that failed its checks, or to apply a changed setting. `stale` (line 142) then spares
-      only the pinned release: the previous image and its rollback tag go, and the extra backup can
-      push out the oldest one. `rollback_help` (line 113) also says that there is no older release.
-      Seen in a dry run. Proposal: prune nothing in that case, and have the help name the newest
-      copy of the container file and the backup that belongs to it.
-- [ ] **2. A failed backup counts as a backup.** If step 3 fails (lines 287 to 296), its partial
-      file stays and is one of the three that are kept. After two failures, the next update that
-      works removes all the older, good backups. Seen in a dry run on empty stand-in files.
-      Proposal: write under another name and rename once both files are complete.
+- [x] **1. Running it again for the pinned release deleted the way back.** That happened after an
+      update that failed its checks, or to apply a changed setting: `stale` (line 142) spared only
+      the pinned release, and `rollback_help` (line 113) said that there is no older one. Fixed on
+      2026-12-24: it prunes nothing then, and the new `--rollback` finds the last update's backup by
+      itself.
+- [x] **2. A failed backup counted as a backup.** If step 3 failed (lines 287 to 296), its partial
+      file stayed and was one of the three that are kept, so two failures could push out all the
+      good ones. Fixed on 2026-12-24: the files get their names once both are complete, and a run
+      that stops early leaves nothing.
 - [ ] **3. Tempo's traces are not compared before and after.** Prometheus, Loki and Grafana are
       (step 6), so nobody would notice a new Tempo that cannot read the older traces. Read in the
       code. Proposal: count the traces of a recent window and of the oldest day, at the baseline's
       moment both times.
-- [ ] **4. Ctrl-C after the stack was changed prints no way back.** The ERR trap (line 135) does not
-      see it. Tested on a terminal with a small script that has the same trap. Proposal: a trap for
-      INT and TERM that prints the same help.
+- [x] **4. Ctrl-C after the stack was changed printed no way back.** The ERR trap (line 135) does not
+      see it. Fixed on 2026-12-24: it says how to go on, as after a failed check. A closed terminal
+      shows nothing, but `--rollback` works from what is on the disk.
 - [ ] **5. A service that accepts connections but never answers makes it wait forever.** The `curl`
       calls in lines 333 and 345 have no time limit per try. Tested. Proposal: add `-m 10`, and
       `--retry-max-time` so that the "2 minutes" and "3 minutes" in the messages are true.

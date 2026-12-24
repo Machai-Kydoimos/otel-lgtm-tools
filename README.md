@@ -5,8 +5,8 @@ local telemetry stack for [Claude Code](https://code.claude.com/docs/en/monitori
 rootless Podman, Quadlet and systemd:
 
 - `bin/otel-lgtm-update` moves the stack to another release: it checks the new image, backs up the
-  data, restarts, verifies that nothing was lost, and prints how to roll back. `--help` explains
-  each step; `--dry-run` changes nothing.
+  data, restarts, and verifies that nothing was lost. `--rollback` goes back to the release before
+  that. `--help` explains each step; `--dry-run` changes nothing.
 - `bin/otel-lgtm-update-check` looks for newer releases and for security fixes in the bundled
   components, and writes a notice that
   [claude-statusline](https://github.com/Machai-Kydoimos/claude-statusline) shows.

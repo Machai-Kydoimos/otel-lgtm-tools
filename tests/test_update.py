@@ -1,9 +1,10 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
-"""otel-lgtm-update on a made-up machine: what it changes, what it checks and what it refuses."""
+"""otel-lgtm-update on a made-up machine: what it changes, checks and refuses, and the way back."""
 
 from __future__ import annotations
 
 import re
+import signal
 import sqlite3
 import tarfile
 from contextlib import closing
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from machine import IMAGE, PROXY, RETENTION, ROOT, TEMPO_CONFIG, command
+from machine import IMAGE, PROXY, RETENTION, TEMPO_CONFIG, UPDATE, command
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,23 +64,6 @@ def test_update_keeps_a_way_back(machine: Machine) -> None:
     assert "localhost/otel-lgtm:rollback-v0.43.0" in machine.images
 
 
-def test_printed_rollback_works(machine: Machine) -> None:
-    """The commands it prints bring back the old release, with Grafana's data of before."""
-    before = machine.quadlet.read_text()
-    printed = machine.update("--yes", "0.44.0").stdout
-    data = machine.fake / "volumes/lgtm-data"
-    with closing(sqlite3.connect(data / "grafana/data/grafana.db")) as db, db:
-        db.execute("update dashboard set title = 'migrated by 0.44.0'")
-    commands = re.findall(r"^  (.*)$", printed.split("To roll back")[1], re.MULTILINE)[:4]
-    result = machine.run("bash", "-ec", "\n".join(commands))
-    assert result.returncode == 0, result.stderr
-    assert machine.running() == "0.43.0"
-    assert machine.quadlet.read_text() == before
-    assert dashboards(data / "grafana/data/grafana.db") == ["of 0.43.0"]
-    (aside,) = data.glob("grafana.rolled-back-*")
-    assert dashboards(aside / "data/grafana.db") == ["migrated by 0.44.0"]
-
-
 def test_update_prunes_what_no_rollback_needs(machine: Machine) -> None:
     """The two newest releases, the newest three backups and any copy made by hand stay."""
     for release in ("0.41.2", "0.42.0"):
@@ -122,18 +106,36 @@ def test_data_is_compared_at_the_same_moment(machine: Machine) -> None:
     ("what", "left", "said"),
     [
         ("session_id", 11, "Prometheus lost data: 12 sessions before, 11 after"),
-        ("[3h]", 0, "Prometheus lost recent data: 340 cost samples"),
+        ("[3h]", 0, "Prometheus lost data: 340 cost samples in the 3 h before"),
         ("unwrap", 3.2, "Loki lost data: today $3.21 before, $3.2 after"),
         ("dash-db", 1, "Grafana lost dashboards: 2 before, 1 after"),
     ],
 )
 def test_lost_data_fails_the_update(machine: Machine, what: str, left: float, said: str) -> None:
-    """Whatever has less than before stops it, with the way back."""
+    """Whatever has less than before stops it, with the ways to go on."""
     machine.web.sums_after = {what: left}
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 1
     assert said in result.stderr
-    assert "To roll back" in result.stderr
+    assert (
+        f"To restart and check 0.44.0 again (this deletes nothing): {UPDATE} 0.44.0"
+        in result.stderr
+    )
+    assert (
+        f"To go back to 0.43.0, with Grafana's data of then: {UPDATE} --rollback" in result.stderr
+    )
+
+
+def test_lost_data_is_in_the_backup(machine: Machine) -> None:
+    """The command that it prints for this puts one component's data back, and deletes none."""
+    machine.web.sums_after = {"unwrap": 0}
+    said = machine.update("--yes", "0.44.0").stderr
+    (machine.data / "loki/chunks/one").write_text("damaged")
+    result = machine.run("bash", "-ec", said.split("with the service stopped:\n")[1])
+    assert result.returncode == 0, result.stderr
+    assert (machine.data / "loki/chunks/one").read_text() == "loki/chunks"
+    (aside,) = machine.data.glob("loki.damaged-*")
+    assert (aside / "chunks/one").read_text() == "damaged"
 
 
 def test_short_retention_fails_the_update(machine: Machine) -> None:
@@ -153,13 +155,42 @@ def test_missing_feature_fails_the_update(machine: Machine) -> None:
     assert "not running with --enable-feature=native-histograms" in result.stderr
 
 
-def test_failed_restart_says_how_to_go_back(machine: Machine) -> None:
-    """Any command that fails once the stack was changed prints the way back, not just checks."""
+def test_failed_restart_says_how_to_go_on(machine: Machine) -> None:
+    """Any command that fails once the stack was changed says so, not just the checks."""
     (machine.fake / "start-fails").touch()
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 1
     assert "FAILED after the stack was changed." in result.stderr
-    assert "To roll back" in result.stderr
+    assert "To go back to 0.43.0" in result.stderr
+
+
+def test_ctrl_c_says_how_to_go_on(machine: Machine) -> None:
+    """Ctrl-C during the restart ends the script by that signal, but not without a word."""
+    result = machine.interrupt("--user restart", "--yes", "0.44.0")
+    assert result.returncode == -signal.SIGINT
+    assert "INTERRUPTED after the stack was changed." in result.stderr
+    assert "To go back to 0.43.0" in result.stderr
+
+
+@pytest.mark.parametrize("how", ["tar fails", "sqlite3 fails", "Ctrl-C"])
+def test_failed_backup_does_not_count(machine: Machine, how: str) -> None:
+    """Half a backup leaves nothing behind that could push out a good one, not even its name."""
+    old = machine.backups / "lgtm-data-v0.42.0-2026-11-06-090000.tar.gz"
+    machine.backups.mkdir(parents=True)
+    old.touch()
+    if how == "tar fails":
+        (machine.data / "loki/chunks/one").chmod(0)
+    elif how == "sqlite3 fails":
+        (machine.data / "grafana/data/grafana.db").write_text("no database, " * 100)
+    if how == "Ctrl-C":
+        result = machine.interrupt("unshare tar", "--yes", "0.44.0")
+        assert "Interrupted; the stack was not changed" in result.stderr
+    else:
+        result = machine.update("--yes", "0.44.0")
+        assert "nothing changed" in result.stderr
+    assert result.returncode != 0
+    assert list(machine.backups.iterdir()) == [old]
+    assert machine.running() == "0.43.0"
 
 
 def test_overridden_image_is_noticed(machine: Machine) -> None:
@@ -172,7 +203,210 @@ def test_overridden_image_is_noticed(machine: Machine) -> None:
     assert result.returncode == 1
     assert "quadlet makes no unit that runs it" in result.stderr
     assert machine.quadlet.read_text() == before
+    assert not list(machine.quadlet.parent.glob("*.bak-*")), "--rollback would go by it"
     assert not [call for call in machine.lines("calls") if call.startswith("systemctl")]
+
+
+# ── Going back ────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def updated(machine: Machine) -> Machine:
+    """Give a machine that was updated to 0.44.0, whose Grafana then migrated its database."""
+    assert machine.update("--yes", "0.44.0").returncode == 0
+    with closing(sqlite3.connect(machine.data / "grafana/data/grafana.db")) as db, db:
+        db.execute("update dashboard set title = 'migrated by 0.44.0'")
+    (machine.data / "loki/chunks/two").write_text("sent to 0.44.0")
+    (machine.fake / "calls").unlink()
+    (machine.fake / "restarted").unlink()
+    return machine
+
+
+def assert_back(machine: Machine) -> None:
+    """Check that 0.43.0 runs with Grafana's data of then, and that no data was lost."""
+    assert machine.running() == "0.43.0"
+    assert f"Image={IMAGE}:0.43.0\n" in machine.quadlet.read_text()
+    assert dashboards(machine.data / "grafana/data/grafana.db") == ["of 0.43.0"]
+    aside = min(machine.data.glob("grafana.rolled-back-*"))
+    assert dashboards(aside / "data/grafana.db") == ["migrated by 0.44.0"]
+    assert (machine.data / "loki/chunks/two").exists()
+    assert not list(machine.data.glob("rolling-back-*"))
+
+
+def test_rollback(updated: Machine) -> None:
+    """It stops the stack once, only after everything is unpacked, and prunes nothing.
+
+    That it may end with fewer dashboards is what going back means, and no loss.
+    """
+    images = updated.images
+    updated.web.sums_after = {"dash-db": 1}
+    result = updated.update("--rollback", "--yes")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Done: otel-lgtm 0.43.0 is running again." in result.stdout
+    assert_back(updated)
+    assert updated.images == images
+    calls = updated.lines("calls")
+    stop = calls.index("systemctl --user stop otel-lgtm.service")
+    unpacking = [n for n, call in enumerate(calls) if "unshare tar" in call or "unshare cp" in call]
+    assert max(unpacking) < stop < calls.index("systemctl --user start otel-lgtm.service")
+
+
+def test_rollback_by_hand(updated: Machine) -> None:
+    """A dry run changes nothing, and the commands that it prints do the same as --rollback."""
+    before = updated.files()
+    printed = updated.update("--rollback", "--dry-run")
+    assert printed.returncode == 0, printed.stderr
+    assert updated.files() == before
+    result = updated.run("bash", "-ec", printed.stdout.split("by hand\n")[1])
+    assert result.returncode == 0, result.stderr
+    assert_back(updated)
+
+
+@pytest.mark.parametrize("answer", ["", "n\n", "y\n"])
+def test_rollback_asks_first(updated: Machine, answer: str) -> None:
+    """It says what goes back and what stays, and does nothing without a yes."""
+    before = updated.files()
+    result = updated.update("--rollback", stdin=answer)
+    assert "0.44.0 back to 0.43.0, which you ran until the update of 2" in result.stdout
+    if answer.startswith("y"):
+        assert_back(updated)
+    else:
+        assert result.returncode == 1
+        assert updated.files() == before
+
+
+def test_rollback_and_forth(updated: Machine) -> None:
+    """It goes back one release only; after another update it can go back again."""
+    assert updated.update("--rollback", "--yes").returncode == 0
+    again = updated.update("--rollback", "--yes")
+    assert again.returncode == 1
+    assert "the last update came from 0.43.0, and the Quadlet pins 0.43.0" in again.stderr
+    assert updated.update("--yes", "0.44.0").returncode == 0
+    assert updated.update("--rollback", "--yes").returncode == 0
+    assert updated.running() == "0.43.0"
+
+
+def test_rollback_keeps_later_settings(updated: Machine) -> None:
+    """What was changed in the container file since the update stays, and it says so."""
+    with updated.quadlet.open("a") as file:
+        file.write("Environment=ADDED=later\n")
+    result = updated.update("--rollback", "--yes")
+    assert "the Quadlet has other changes since then, which stay" in result.stdout
+    assert_back(updated)
+    assert "Environment=ADDED=later\n" in updated.quadlet.read_text()
+
+
+def test_rollback_of_a_stack_that_is_down(updated: Machine) -> None:
+    """When nothing answers, there is nothing to compare with, but still a way back."""
+    updated.web.down = True
+    (updated.fake / "containers/otel-lgtm").unlink()
+    result = updated.update("--rollback", "--yes")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert_back(updated)
+
+
+def test_rollback_leaves_a_journal_behind(machine: Machine) -> None:
+    """SQLite would apply a journal that lies next to the database, and so damage the snapshot."""
+    journal = machine.data / "grafana/data/grafana.db-journal"
+    machine.web.sums_after = {"dash-db": 0}
+    journal.touch()
+    assert "Grafana lost dashboards" in machine.update("--yes", "0.44.0").stderr
+    assert machine.update("--rollback", "--yes").returncode == 0
+    assert not journal.exists()
+
+
+def test_rollback_with_the_tag_only(updated: Machine) -> None:
+    """The tag that the update gave the old image is enough."""
+    (updated.fake / "images" / f"{IMAGE}:0.43.0".replace("/", "%")).unlink()
+    assert updated.update("--rollback", "--yes").returncode == 0
+    assert_back(updated)
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        ("remove *.bak-*", "cannot go back: no update has left a copy of"),
+        ("remove *.tar.gz", "left a copy of the Quadlet, but its backup is not in"),
+        ("remove *.grafana.db", "left a copy of the Quadlet, but its backup is not in"),
+        ("remove *0.43.0", f"0.43.0 is gone; to get it: podman pull {IMAGE}:0.43.0"),
+        ("cut *.tar.gz", "cannot read Grafana's data in"),
+        ("cut *.grafana.db", "grafana.db is damaged"),
+        ("replace tempo", "the Tempo of 0.43.0 refuses TEMPO_EXTRA_ARGS"),
+    ],
+)
+def test_no_way_back(updated: Machine, damage: str, said: str) -> None:
+    """What a rollback needs is checked before it touches the stack."""
+    how, _, pattern = damage.partition(" ")
+    release = updated.fake / "releases/0.43.0"
+    for folder in (updated.quadlet.parent, updated.backups, updated.fake / "images", release):
+        for path in folder.glob(pattern):
+            if how == "remove":
+                path.unlink()
+            elif how == "cut":
+                path.write_bytes(path.read_bytes()[:200])
+            else:
+                path.write_text("2 flag provided but not defined\n")
+    before = updated.files()
+    result = updated.update("--rollback", "--yes")
+    assert (result.returncode, said in result.stderr) == (1, True), result.stderr
+    assert updated.files() == before
+    assert not [call for call in updated.lines("calls") if call.startswith("systemctl")]
+
+
+def test_rollback_that_does_not_start(updated: Machine) -> None:
+    """Once all is back in place, starting it over would not help, so it names the log."""
+    (updated.fake / "start-fails").touch()
+    result = updated.update("--rollback", "--yes")
+    assert result.returncode == 1
+    assert "The Quadlet pins 0.43.0 again" in result.stderr
+    assert "journalctl --user -u otel-lgtm.service" in result.stderr
+
+
+def test_rollback_stopped_halfway_starts_over(updated: Machine) -> None:
+    """At its worst moment Grafana's folder is gone; the next run still ends well."""
+    result = updated.interrupt("grafana.rolled-back", "--rollback", "--yes")
+    assert result.returncode == -signal.SIGINT
+    assert not (updated.data / "grafana").exists()
+    assert f"The rollback did not finish. To do it again: {UPDATE} --rollback" in result.stderr
+    assert updated.update("--rollback", "--yes").returncode == 0
+    assert_back(updated)
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+def test_updating_to_the_release_that_runs(updated: Machine, *, earlier: bool) -> None:
+    """That restarts and checks it, as after a failed check, and leaves the way back alone."""
+    if earlier:
+        updated.add_image(f"{IMAGE}:0.42.0", "0.42.0")
+        for day in ("06", "13", "20"):
+            (updated.backups / f"lgtm-data-v0.42.0-2026-11-{day}-090000.tar.gz").touch()
+    images, backups = updated.images, set(updated.backups.iterdir())
+    result = updated.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert "To go back to 0.43.0" in result.stdout
+    assert updated.images >= images
+    assert set(updated.backups.iterdir()) > backups
+    assert updated.update("--rollback", "--yes").returncode == 0
+    assert_back(updated)
+
+
+def test_no_older_release(machine: Machine) -> None:
+    """A stack that was never updated has no way back, and a failed restart says so."""
+    (machine.fake / "start-fails").touch()
+    result = machine.update("--yes", "0.43.0")
+    assert result.returncode == 1
+    assert "There is no older release to go back to: no update has left a copy" in result.stderr
+
+
+def test_way_back_of_another_stack(machine: Machine, tmp_path: Path) -> None:
+    """The command that an update prints names the stack that it updated."""
+    other = tmp_path / "other units/telemetry.container"
+    machine.stack(other, unit="telemetry.service", container="my-lgtm", volume="my-data")
+    env = {"OTEL_LGTM_QUADLET": str(other), "OTEL_LGTM_BACKUPS": str(tmp_path / "other backups")}
+    printed = machine.update("--yes", "0.44.0", **env).stdout
+    assert machine.running("my-lgtm") == "0.44.0"
+    command_line = printed.split("with Grafana's data of then: ")[1].strip()
+    assert machine.run("bash", "-c", f"{command_line} --yes").returncode == 0
+    assert (machine.running("my-lgtm"), machine.running()) == ("0.43.0", "0.43.0")
 
 
 # ── Before anything changes ───────────────────────────────────────────────────
@@ -213,6 +447,7 @@ def test_it_asks_first(machine: Machine, answer: str) -> None:
         ((), 2, "usage: otel-lgtm-update"),
         (("latest",), 2, "usage: otel-lgtm-update"),
         (("--force", "0.44.0"), 2, "unknown option: --force"),
+        (("--rollback", "0.42.0"), 2, "usage: otel-lgtm-update"),
         (("0.42.0",), 1, "refusing to downgrade 0.43.0 -> 0.42.0"),
     ],
 )
@@ -236,9 +471,9 @@ def test_unpublished_release(machine: Machine) -> None:
 @pytest.mark.parametrize(
     ("file", "text", "said"),
     [
-        ("run-tempo.sh", "exec ./tempo\n", "the new image ignores TEMPO_EXTRA_ARGS"),
-        ("run-prometheus.sh", "exec ./prometheus\n", "the new image ignores PROMETHEUS_EXTRA_ARGS"),
-        ("tempo", "2 flag provided but not defined\n", "the new Tempo refuses TEMPO_EXTRA_ARGS"),
+        ("run-tempo.sh", "exec ./tempo\n", "0.44.0 ignores TEMPO_EXTRA_ARGS"),
+        ("run-prometheus.sh", "exec ./prometheus\n", "0.44.0 ignores PROMETHEUS_EXTRA_ARGS"),
+        ("tempo", "2 flag provided but not defined\n", "the Tempo of 0.44.0 refuses TEMPO_EXTRA"),
         ("grafana-datasources.yaml", "    uid: loki\n", "no Grafana datasource uid 'prometheus'"),
     ],
 )
@@ -260,7 +495,7 @@ def test_untried_tempo_flags_are_said(machine: Machine) -> None:
     (machine.fake / "releases/0.44.0/tempo").write_text("125 no space left on device\n")
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 0, result.stderr
-    assert "could not try it on the new Tempo (exit 125: no space left" in result.stdout
+    assert "could not try it on its Tempo (exit 125: no space left" in result.stdout
 
 
 # ── What it reads from the container file ─────────────────────────────────────
@@ -377,7 +612,7 @@ def test_broken_neighbor_is_no_concern(machine: Machine) -> None:
 def test_help_is_the_header() -> None:
     """--help prints the script's own description, up to its last line."""
     # Needs no machine: it stops before it looks at one
-    result = command(ROOT / "bin/otel-lgtm-update", "--help")
+    result = command(UPDATE, "--help")
     assert result.returncode == 0
-    assert result.stdout.startswith("otel-lgtm-update — move the telemetry stack")
-    assert result.stdout.rstrip().endswith("do not ask before restarting")
+    assert result.stdout.startswith("otel-lgtm-update — move a telemetry stack")
+    assert result.stdout.rstrip().endswith("release image but this stack's two.")

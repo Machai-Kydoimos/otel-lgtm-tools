@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import threading
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +31,7 @@ type Page = tuple[int, str | Path]
 
 ROOT = Path(__file__).resolve().parent.parent
 STANDINS = ROOT / "tests" / "standins"
+UPDATE = ROOT / "bin" / "otel-lgtm-update"
 IMAGE = "docker.io/grafana/otel-lgtm"
 RETENTION = "-backend-worker.compaction.block-retention"
 # Where Grafana passes a query on to one of its datasources
@@ -82,8 +85,9 @@ class FakeWeb:
 
     The curl stand-in sends every outside host here, its name as the first part of the path.
     `pages` has the answers by path, and `sums` those to the data queries, by a word that only
-    this query has; `sums_after` replaces some of them once the stack was restarted. A path
-    without an answer is a 404, and `unknown` keeps it: the `machine` fixture fails on one.
+    this query has; `sums_after` replaces some of them once the stack was restarted, and with
+    `down` nothing works before that. A path without an answer is a 404, and `unknown` keeps
+    it: the `machine` fixture fails on one.
     """
 
     def __init__(self) -> None:
@@ -95,6 +99,7 @@ class FakeWeb:
             "dash-db": 2,  # dashboards in Grafana
         }
         self.sums_after: dict[str, float] = {}
+        self.down = False
         self.restarted = Path("/nonexistent")
         features = "exemplar-storage,created-timestamp-zero-ingestion"
         self.pages: dict[str, Page] = {
@@ -136,6 +141,8 @@ class FakeWeb:
         """Answer one request, given as its path and query."""
         self.asked.append(url)
         path, _, query = url.partition("?")
+        if self.down and not self.restarted.exists():
+            return 503, ""
         sums = self.sums | (self.sums_after if self.restarted.exists() else {})
         if path == "/api/search":
             return 200, json.dumps([{}] * int(sums["dash-db"]))
@@ -160,6 +167,9 @@ class Machine:
     containers/NAME    a running container: its release
     calls, refused     every call, and those that the stand-ins don't know
     start-fails        when a test makes it, no unit starts
+    hangs              when a test makes it, a call that has this text in it takes forever:
+                       systemctl before it does what it should, podman unshare after. By then
+                       it has made the file `hanging`
     """
 
     def __init__(self, folder: Path, web: FakeWeb) -> None:
@@ -169,6 +179,7 @@ class Machine:
         self.fake = folder / "fake"
         self.quadlet = self.home / ".config/containers/systemd/otel-lgtm.container"
         self.backups = self.home / ".local/share/otel-lgtm-backups"
+        self.data = self.fake / "volumes/lgtm-data"
         for part in ("images", "releases", "volumes", "units", "containers"):
             (self.fake / part).mkdir(parents=True)
         web.restarted = self.fake / "restarted"
@@ -284,9 +295,10 @@ class Machine:
             if path.is_file() and path.name != "calls"
         }
 
-    def run(self, *argv: str | Path, stdin: str = "", **env: str) -> Result:
-        """Run a command on this machine."""
-        own = {
+    @property
+    def env(self) -> dict[str, str]:
+        """The variables that a command gets on this machine."""
+        return {
             "PATH": f"{STANDINS}:{os.environ['PATH']}",
             "HOME": str(self.home),
             "LC_ALL": "C.UTF-8",
@@ -294,11 +306,36 @@ class Machine:
             "FAKE": str(self.fake),
             "WEB": f"http://{self.web.address}",
         }
-        return command(*argv, stdin=stdin, env=own | env)
+
+    def run(self, *argv: str | Path, stdin: str = "", **env: str) -> Result:
+        """Run a command on this machine."""
+        return command(*argv, stdin=stdin, env=self.env | env)
 
     def update(self, *args: str, stdin: str = "", **env: str) -> Result:
         """Run otel-lgtm-update."""
-        return self.run(ROOT / "bin/otel-lgtm-update", *args, stdin=stdin, **env)
+        return self.run(UPDATE, *args, stdin=stdin, **env)
+
+    def interrupt(self, call: str, *args: str) -> Result:
+        """Run otel-lgtm-update, and press Ctrl-C while it is in a call with this text in it."""
+        (self.fake / "hangs").write_text(call)
+        # Whatever a shell runs in the background ignores Ctrl-C, and so would the script here
+        argv = ["/usr/bin/env", "--default-signal=INT", str(UPDATE), *args]
+        with subprocess.Popen(  # noqa: S603 (as in command)
+            argv,
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
+            patience = time.monotonic() + 20
+            while not (self.fake / "hanging").exists() and time.monotonic() < patience:
+                time.sleep(0.01)
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=20)
+        (self.fake / "hangs").unlink()
+        (self.fake / "hanging").unlink()
+        return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
     def check(self, **env: str) -> Result:
         """Run otel-lgtm-update-check."""
