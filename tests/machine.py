@@ -91,6 +91,9 @@ class FakeWeb:
     some of them once the stack was restarted. `refused` has a status for paths that begin with a
     text, until then. A path without an answer is a 404, and `unknown` keeps it: the `machine`
     fixture fails on one.
+
+    After a restart, Tempo hides its newest 15 minutes, and counts nothing for the first `blind`
+    queries: that is how many come before it has found its blocks.
     """
 
     def __init__(self) -> None:
@@ -106,6 +109,7 @@ class FakeWeb:
         }
         self.sums_after: dict[str, float] = {}
         self.refused: dict[str, int] = {}
+        self.blind = 0
         self.restarted = Path("/nonexistent")
         features = "exemplar-storage,created-timestamp-zero-ingestion"
         self.pages: dict[str, Page] = {
@@ -163,8 +167,11 @@ class FakeWeb:
         if path == "/api/search":
             return 200, json.dumps([{}] * int(sums["dash-db"]))
         if path == f"{PROXY}/tempo/api/metrics/query":
-            days = round((time.time() - int(query.rpartition("end=")[2])) / 86400)
-            spans = sums.get(f"{days} days ago")
+            age = int(time.time()) - int(query.rpartition("end=")[2])
+            spans = sums.get(f"{age // 86400} days ago")
+            if restarted and (self.blind > 0 or age < 15 * 60):
+                self.blind -= 1
+                spans = None
             return 200, json.dumps({"series": [{"value": spans}]} if spans else {})
         if path.endswith("/api/v1/query"):
             value = next(value for word, value in sums.items() if word in query)

@@ -13,7 +13,7 @@ case "$*" in
 "--user daemon-reload" | "--user start otel-lgtm-update-check.service") ;;
 "--user is-enabled --quiet "*) [ -e "$FAKE/units/$4" ] ;;
 "--user start "* | "--user restart "* | "--user stop "*)
-	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec sleep 30; fi # as in podman
+	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec /usr/bin/sleep 30; fi # as in podman
 	[ -e "$FAKE/units/$3" ] || refuse "$@"
 	{
 		read -r file
@@ -22,7 +22,7 @@ case "$*" in
 	rm -f "$FAKE/containers/$container"
 	if [ "$2" = stop ]; then exit; fi
 	if [ -e "$FAKE/start-fails" ]; then exit 1; fi
-	if [ -e "$FAKE/start-is-slow" ]; then sleep 1.1; fi
+	if [ -e "$FAKE/start-is-slow" ]; then /usr/bin/sleep 1.1; fi
 	sed -n 's#^Image=.*:##p' "$file" >"$FAKE/containers/$container"
 	touch "$FAKE/restarted"
 	;;

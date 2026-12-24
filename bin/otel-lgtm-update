@@ -27,12 +27,14 @@
 #      tar copies grafana.db while Grafana writes it, so the database also gets
 #      an SQLite snapshot, which is the copy a rollback restores
 #   4. tags the running image for rollback and re-pins the Quadlet (file backed up)
-#   5. reloads and restarts: 6 to 7 s with no OTLP receiver
+#   5. reloads and restarts: 6 to 7 s with no OTLP receiver. As with any restart of
+#      this image, the traces of up to half a minute before it are lost too, unless
+#      TEMPO_EXTRA_ARGS puts -live-store.wal.path into /data
 #   6. verifies release, Prometheus features, Tempo's retention, data (Tempo's day by
-#      day, as far back as it keeps traces, less the oldest day) and dashboards,
-#      then refreshes the update notice so the status line stops asking. The data
-#      queries run at the baseline's moment both times, so before and after cover
-#      the same window
+#      day, as far back as it keeps traces, but for the oldest day and the last hour)
+#      and dashboards, then refreshes the update notice so the status line stops
+#      asking. The data queries run at the baseline's moment both times, so before
+#      and after cover the same window
 #   7. prunes what a rollback no longer needs: otel-lgtm release images other than
 #      the new and the previous one, removed by name with podman rmi, which
 #      deletes an image once no name is left (podman untag given one name strips
@@ -169,14 +171,25 @@ tempo_keeps() {
 }
 # {resource.service.name="claude-code"} | count_over_time()
 SPANS='%7Bresource.service.name%3D%22claude-code%22%7D%7Ccount_over_time()'
-# The spans on each of the $trace_days days up to $asof, the newest first. Every day, since
-# a new Tempo might not read what an old one wrote; one by one, since a query may cover 24 h
+# The spans on each of the $trace_days days up to an hour before $asof, the newest first.
+# Every day, since a new Tempo might not read what an old one wrote; one by one, since a
+# query may cover 24 h. Not the last hour, since Tempo counts the newest 15 minutes from a
+# store that a restart empties, even those that it has finished blocks of
 spans() {
-	local day
+	local day end=$((asof - 3600))
 	[ "$trace_days" -gt 0 ] || return 0
 	for ((day = 0; day < trace_days; day++)); do
-		printf 'url = "%s/tempo/api/metrics/query?q=%s&start=%d&end=%d"\n' "$PROXY" "$SPANS" $((asof - (day + 1) * 86400)) $((asof - day * 86400))
+		printf 'url = "%s/tempo/api/metrics/query?q=%s&start=%d&end=%d"\n' "$PROXY" "$SPANS" $((end - (day + 1) * 86400)) $((end - day * 86400))
 	done | curl -fsS -m 10 --fail-early -K - | jq -rs 'map(.series[0].value // 0) | join(" ")'
+}
+# The first day with fewer spans in $after_spans than in $before_spans, and the two counts;
+# empty when there is none. 1% is for another idea of where a day begins: a block that
+# cannot be read costs more
+fewer() {
+	awk -v b="$before_spans" -v a="$after_spans" 'BEGIN {
+		n = split(b, before, " "); split(a, after, " ")
+		for (i = 1; i <= n; i++) if (after[i] < before[i] * 0.99) {print i - 1, before[i], after[i] + 0; exit}
+	}'
 }
 
 # Pins release $1 in the Quadlet. A Quadlet that is a link stays one
@@ -440,7 +453,7 @@ bring_up() {
 # Checks that $version runs as the Quadlet sets it up and has all the data of the baseline
 verify() {
 	local u running want features f keeps after_sessions after_samples after_dash after_loki after_spans less
-	local day before_day after_day
+	local pause day before_day after_day
 	for u in "$G/api/health" "$PROXY/loki/loki/api/v1/labels" "$PROXY/prometheus/api/v1/status/buildinfo" "$PROXY/tempo/ready"; do
 		curl -m 10 --retry 90 --retry-delay 2 --retry-max-time 180 --retry-all-errors -fs -o /dev/null "$u" ||
 			die "$u not ready after 3 minutes"
@@ -464,21 +477,25 @@ verify() {
 	after_samples=$(prom "$SAMPLES")
 	after_dash=$(dashboards)
 	after_loki=$(loki_today)
-	after_spans=''
-	if [ -n "$before_spans" ]; then after_spans=$(spans); fi
+	# Tempo answers before it has found its blocks, for which it took up to 23 s
+	after_spans='' less=''
+	if [ -n "$before_spans" ]; then
+		for pause in 5 10 15 30 60 ''; do
+			after_spans=$(spans)
+			less=$(fewer)
+			if [ -z "$less" ] || [ -z "$pause" ]; then break; fi
+			echo "   Tempo does not find all of its traces yet; looking again in $pause s"
+			sleep "$pause"
+		done
+	fi
 	[ -z "$before_sessions" ] || [ "$after_sessions" -ge "$before_sessions" ] || lost Prometheus prometheus "$before_sessions sessions before, $after_sessions after"
 	[ -z "$before_samples" ] || [ "$after_samples" -ge "$before_samples" ] || lost Prometheus prometheus "$before_samples cost samples in the 3 h before the baseline, $after_samples after"
 	# A rollback brings back the dashboards of then, which may be fewer
 	[ "$mode" = rollback ] || [ -z "$before_dash" ] || [ "$after_dash" -ge "$before_dash" ] || die "Grafana lost dashboards: $before_dash before, $after_dash after"
 	[ -z "$before_loki" ] || awk -v a="$after_loki" -v b="$before_loki" 'BEGIN {exit !(a >= b)}' || lost Loki loki "today \$$before_loki before, \$$after_loki after"
-	# 1% is for another idea of where a day begins; a block that cannot be read costs more
-	less=$(awk -v b="$before_spans" -v a="$after_spans" 'BEGIN {
-		n = split(b, before, " "); split(a, after, " ")
-		for (i = 1; i <= n; i++) if (after[i] < before[i] * 0.99) {print i - 1, before[i], after[i] + 0; exit}
-	}')
 	[ -z "$less" ] || {
 		read -r day before_day after_day <<<"$less"
-		lost Tempo tempo "$before_day spans in the 24 h up to $(date -d "@$((asof - day * 86400))" '+%F %H:%M') before, $after_day after"
+		lost Tempo tempo "$before_day spans in the 24 h up to $(date -d "@$((asof - 3600 - day * 86400))" '+%F %H:%M') before, $after_day after"
 	}
 	echo "   data up to the baseline: $after_sessions sessions in Prometheus (was ${before_sessions:-?}), $after_samples cost samples in its last 3 h (was ${before_samples:-?}), $after_dash dashboards (was ${before_dash:-?}), Loki today \$$after_loki (was \$${before_loki:-?}), $(total "$after_spans") spans in Tempo (was $(total "$before_spans"))"
 }

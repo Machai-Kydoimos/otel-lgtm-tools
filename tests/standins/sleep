@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# sleep for the tests: it only notes for how long it was asked to
+printf 'sleep %s\n' "$*" >>"$FAKE/calls"

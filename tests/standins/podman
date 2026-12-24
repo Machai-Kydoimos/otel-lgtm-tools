@@ -46,7 +46,7 @@ volume) # volume inspect NAME --format …
 unshare)
 	"${@:2}"
 	# Nothing may end between the two: bash takes a Ctrl-C then as meant for what ended
-	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec sleep 30; fi
+	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec /usr/bin/sleep 30; fi
 	;;
 exec) # exec CONTAINER printenv NAME, or exec CONTAINER env
 	[ -e "$FAKE/containers/$2" ] || refuse "$@"

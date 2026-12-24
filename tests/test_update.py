@@ -9,6 +9,7 @@ import sqlite3
 import tarfile
 from collections import Counter
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -165,6 +166,32 @@ def test_lost_data_is_in_the_backup(machine: Machine) -> None:
     assert (machine.data / "loki/chunks/one").read_text() == "loki/chunks"
     (aside,) = machine.data.glob("loki.damaged-*")
     assert (aside / "chunks/one").read_text() == "damaged"
+
+
+@pytest.mark.parametrize(
+    ("blind", "left", "status", "pauses"),
+    [(0, 1200, 0, []), (800, 1200, 0, [5, 10, 15]), (0, 0, 1, [5, 10, 15, 30, 60])],
+)
+def test_tempo_finds_its_blocks_late(
+    machine: Machine, blind: int, left: int, status: int, pauses: list[int]
+) -> None:
+    """It answers before that, as if it had lost everything, so this looks again for 2 minutes."""
+    machine.web.blind = blind
+    machine.web.sums_after = {"300 days ago": left}
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == status, result.stderr
+    waited = [call for call in machine.lines("calls") if call.startswith("sleep")]
+    assert waited == [f"sleep {pause}" for pause in pauses]
+
+
+def test_day_with_lost_traces_is_named(machine: Machine) -> None:
+    """The message has the end of the 24 hours whose traces are gone."""
+    machine.web.sums_after = {"5 days ago": 0}
+    result = machine.update("--yes", "0.44.0")
+    counted = [url for url in machine.web.asked if "/api/metrics/" in url]
+    newest = max(int(url.rpartition("end=")[2]) for url in counted)
+    day = datetime.fromtimestamp(newest, UTC) - timedelta(days=5)
+    assert f"Tempo lost data: 70 spans in the 24 h up to {day:%F %H:%M} before" in result.stderr
 
 
 def test_days_of_traces_that_may_go(machine: Machine) -> None:
