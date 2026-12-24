@@ -16,12 +16,14 @@
 # the last good check. The status line calls it stale after 3 days, so a checker
 # that stopped working never reads as "all clear".
 #
-# Security content is recognised from release notes only: a CVE id, "CVEs",
+# Security content is recognized from release notes only: a CVE id, "CVEs",
 # "[SECURITY]", or on any line and in any case "[security]", a heading that says
-# security, "patch(security)", "security fix(es)/update(s)/bump(s)", "security
-# deps" or a GHSA id (Tempo, Pyroscope and older Loki notes mark fixes only these
-# ways). Grafana's vX.Y.Z+security-NN releases count too: some fixes ship only
-# there (ten CVEs on 2026-05-12). A fix whose notes say none of these is missed;
+# security, "fix(security)" and the like, "**security:**", "security fix(es)/
+# update(s)/bump(s)", "security and bug fixes", "security deps", a GHSA id, or
+# words that address, fix or patch a vulnerability or security issue (Tempo,
+# Pyroscope and Loki notes mark some fixes only these ways). Grafana's
+# vX.Y.Z+security-NN releases count too: some fixes ship only there (ten CVEs on
+# 2026-05-12). A fix whose notes say none of these is missed;
 # one whose notes name no ids is counted as "+". Ids are booked per component: a
 # CVE in a shared Go module that Loki's new release fixes is still pending for a
 # Tempo that lacks it. A CVE counts as fixed by a release if a release naming it
@@ -84,7 +86,7 @@ releases_since() {
 		.[] | select((.draft or .prerelease) | not)
 		| select(.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\+security-[0-9]+)?$"))
 		| (.body // "") as $b
-		| ($b | test("CVE|\\[SECURITY\\]") or any(splits("\n"); test("\\[security\\]|^#+ .*security|patch\\(security\\)|security (fix|fixes|update|updates|bump|bumps)\\b|security deps|GHSA-"; "i"))) as $sec
+		| ($b | test("CVE|\\[SECURITY\\]") or any(splits("\n"); test("\\[security\\]|^#+ .*security|\\(security\\)|security:\\*\\*|security (and bug )?(fix|fixes|update|updates|bump|bumps)\\b|security deps|(address|fix|patch).*(vulnerabilit|security issue)|GHSA-"; "i"))) as $sec
 		| "\(.tag_name | ltrimstr("v")) \(.published_at) \(if $sec then 1 else 0 end) \([$b | scan("CVE-[0-9]{4}-[0-9]+")] | unique | join(",") | if . == "" then "-" else . end)"' |
 		while read -r v date sec ids; do
 			if newer "$v" "$2"; then printf '%s %s %s %s\n' "$v" "$date" "$sec" "$ids"; fi

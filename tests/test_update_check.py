@@ -137,6 +137,12 @@ def test_fix_on_an_older_line(machine: Machine) -> None:
         "* Security updates for the UI",
         "* Bump security deps",
         "* Update a module (GHSA-xxxx-xxxx-xxxx)",
+        "* **security:** Bump Go to 1.27.4",
+        "* **deps/security:** Update Go to 1.27.5",
+        "* fix(security): update golang.org/x/net to v0.62.0",
+        "- `deps`: Build with Go 1.27.4 to pick up upstream security and bug fixes.",
+        "Maintenance release to update Go version and address security vulnerability.",
+        "- Switch the base image from Debian to Ubuntu to fix critical security issues",
     ],
 )
 def test_fixes_without_an_id(machine: Machine, notes: str) -> None:
@@ -145,7 +151,14 @@ def test_fixes_without_an_id(machine: Machine, notes: str) -> None:
     assert notice(machine)[:2] == ["pending", "CVE fixes pending (tempo)"]
 
 
-@pytest.mark.parametrize("notes", ["- Improved security of the login page", "- Faster queries"])
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "- Improved security of the login page",
+        "- Faster queries",
+        "- Remove busybox from the image, to prevent future vulnerabilities",
+    ],
+)
 def test_ordinary_notes(machine: Machine, notes: str) -> None:
     """The word alone does not make a fix."""
     upstream(machine, "0.43.0", tempo=[("v3.1.2", 9, notes)])
