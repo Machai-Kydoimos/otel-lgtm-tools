@@ -1,14 +1,15 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """A made-up machine to run the scripts on, so that no test touches a live stack.
 
-podman, systemctl and notify-send are stand-ins (tests/standins) that keep their state in files
-and refuse a call they don't know. curl is the real one, but FakeWeb answers whatever it asks
+podman, systemctl, cosign and notify-send are stand-ins (tests/standins) that keep their state in
+files and refuse a call they don't know. curl is the real one, but FakeWeb answers whatever it asks
 for. quadlet, tar, sqlite3 and jq are the real ones, on files in a temporary folder. The scripts
 get none of the session's own variables, so not even a real systemctl would find a live stack.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -180,7 +181,8 @@ class Machine:
 
     images/NAME        an image, "/" written as "%": the release it holds
     releases/RELEASE/  what the image of a release holds, and `tempo`: how its Tempo exits when
-                       it is tried, and what it says then
+                       it is tried, and what it says then. `digest` is the image's own, `signed`
+                       the one that upstream signed; or `signature-error` has what is wrong
     volumes/NAME/      a volume's data
     units/NAME         a stack's service: its container file, then its container's name
     containers/NAME    a running container: its release
@@ -216,7 +218,10 @@ class Machine:
             f"{name.upper()}_VERSION": f"v{version}"
             for name, version in (COMPONENTS | components).items()
         }
+        digest = f"sha256:{hashlib.sha256(release.encode()).hexdigest()}\n"
         files = {
+            "digest": digest,
+            "signed": digest,
             "env": "".join(
                 f"{name}={value}\n"
                 for name, value in {"LGTM_VERSION": f"v{release}", **versions}.items()

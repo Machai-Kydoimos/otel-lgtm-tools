@@ -40,6 +40,7 @@ def test_update_runs_the_new_release(machine: Machine) -> None:
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Done: otel-lgtm 0.44.0 is running." in result.stdout
+    assert "signed by upstream's release workflow" in result.stdout
     assert machine.running() == "0.44.0"
     assert machine.quadlet.read_text() == before.replace("0.43.0", "0.44.0")
     calls = machine.lines("calls")
@@ -479,6 +480,7 @@ def test_dry_run_changes_nothing(machine: Machine, *, pulled: bool) -> None:
     assert result.returncode == 0, result.stderr
     source = "the image" if pulled else "the v0.44.0 source on GitHub"
     assert f"loki prometheus pyroscope tempo (read from {source})" in result.stdout
+    assert "signed by upstream's release workflow" in result.stdout
     assert machine.files() == before
     changing = ("podman pull", "podman tag", "podman rmi", "systemctl")
     assert not [call for call in machine.lines("calls") if call.startswith(changing)]
@@ -581,7 +583,33 @@ def test_no_need_for_docker_hub(machine: Machine, release: str) -> None:
     result = machine.update("--yes", release)
     assert result.returncode == 0, result.stderr
     assert machine.running() == release
-    assert (f"podman pull -q {IMAGE}:{release}" in machine.lines("calls")) == (release == "0.44.0")
+    new = [call for call in machine.lines("calls") if call.startswith(("podman pull", "cosign"))]
+    assert bool(new) == (release == "0.44.0")
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "said"),
+    [
+        ("signature-error", "no signatures found", f"signed {IMAGE}:0.44.0 (no signatures found)"),
+        ("signed", "sha256:another", "not the one that upstream signed as 0.44.0, sha256:another"),
+    ],
+)
+def test_wrong_signature(machine: Machine, file: str, text: str, said: str) -> None:
+    """An image that upstream did not sign, or signed as something else, never gets to run."""
+    (machine.fake / "releases/0.44.0" / file).write_text(text)
+    before = machine.quadlet.read_text()
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 1
+    assert said in result.stderr
+    assert machine.quadlet.read_text() == before
+    assert machine.running() == "0.43.0"
+
+
+def test_signature_is_not_a_must(machine: Machine) -> None:
+    """Without cosign the update goes on, but says that it did not check."""
+    result = machine.update("--yes", "0.44.0", PATH=machine.path_without("cosign"))
+    assert result.returncode == 0, result.stderr
+    assert "signature not checked, since cosign is not installed" in result.stdout
 
 
 def test_failed_pull(machine: Machine) -> None:

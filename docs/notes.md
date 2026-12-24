@@ -37,6 +37,9 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   The image's README documents these variables under "Customize backend configuration".
 - The image has no `tar`: `podman exec … tar` fails, `podman cp` works.
 - It takes 2.8 GB per release.
+- Upstream signs the digest of the multi-platform index, not that of the image for one platform.
+  Podman lists both under `RepoDigests` (tested on 0.44.0). `cosign verify` takes about 3 s, and its
+  exit status does not tell a wrong signature from a missing network: both are 1.
 
 ## Tempo's retention
 

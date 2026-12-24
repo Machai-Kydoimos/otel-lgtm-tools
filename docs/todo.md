@@ -16,8 +16,8 @@ and reviewed the rest of that script. What is done since then says so, with its 
    settings, and the tests run the script itself.
 5. **Container file, retention drop-in, timer and service:** the owner left them out on 2026-12-22.
    Should there be a made-up example, so that others can set this up?
-6. **Signatures:** if `cosign` is missing or cannot do its check, should the update stop, or only
-   say so?
+6. **Signatures:** settled on 2026-12-24. A check that fails stops the update; without `cosign` it
+   only says so.
 7. **Backups:** they include Tempo's traces, now kept for a year instead of 14 days, so each backup
    will grow. Is it still right to keep all of that, three times?
 8. **claude-statusline:** its README says that no update checker ships with it. Should it link here
@@ -53,9 +53,8 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [x] **5. A service that accepted connections but never answered made it wait forever.** The `curl`
       calls in lines 333 and 345 had no time limit per try. Fixed on 2026-12-24: each try has 10 s,
       and all of them together the 2 or 3 minutes that the messages name.
-- [ ] **6. The image's signature is not checked.** The image's README has the `cosign verify`
-      command ("Verifying Container Image Signatures"). Run by hand for 0.44.0 on 2026-12-22 it
-      passed, and the signed digest was the local image's.
+- [x] **6. The image's signature was not checked.** Since 2026-12-24 it is, after the pull, with the
+      `cosign verify` command of the image's README ("Verifying Container Image Signatures").
 - [x] **7. "no image … on Docker Hub" also appeared when the network was down** (line 202), and
       stopped a re-run that needs no download. Fixed on 2026-12-24: only a 404 reads as that, and
       Docker Hub is not asked about an image that is here already.

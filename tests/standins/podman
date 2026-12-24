@@ -23,7 +23,13 @@ images)
 image)
 	case $2 in
 	exists) [ -e "$(image "$3")" ] ;;
-	inspect) cat "$(contents "$3")/env" ;;
+	inspect) # image inspect NAME --format …
+		case $5 in
+		*.Config.Env*) cat "$(contents "$3")/env" ;;
+		*.RepoDigests*) echo "${3%:*}@$(<"$(contents "$3")/digest")" ;;
+		*) refuse "$@" ;;
+		esac
+		;;
 	*) refuse "$@" ;;
 	esac
 	;;

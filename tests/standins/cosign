@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# cosign for the tests. It knows only the command that upstream's README has for its images, and
+# takes from the release's folder what upstream signed, or what is wrong with it.
+set -euo pipefail
+printf 'cosign %s\n' "$*" >>"$FAKE/calls"
+
+release=$FAKE/releases/${2##*:}
+readme=(
+	--certificate-identity-regexp '^https://github\.com/grafana/shared-workflows/\.github/workflows/sign-and-attest\.yml@'
+	--certificate-oidc-issuer https://token.actions.githubusercontent.com
+	--certificate-github-workflow-repository grafana/docker-otel-lgtm
+)
+if [ "$1" != verify ] || [ "${*:3}" != "${readme[*]}" ]; then
+	echo "cosign $*" | tee -a "$FAKE/refused" >&2
+	exit 97
+fi
+if [ -e "$release/signature-error" ]; then
+	echo "Error: $(<"$release/signature-error")" >&2
+	echo "error during command execution: $(<"$release/signature-error")" >&2
+	exit 1
+fi
+printf '\nVerification for %s --\n' "$2" >&2
+printf '\n[{"critical":{"image":{"docker-manifest-digest":"%s"}}}]\n' "$(<"$release/signed")"

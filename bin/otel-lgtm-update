@@ -11,7 +11,9 @@
 #
 # An update:
 #   1. pulls the new image while the old one keeps running (a restart that has to
-#      download first leaves Claude Code nowhere to send events for minutes)
+#      download first leaves Claude Code nowhere to send events for minutes), and has
+#      cosign check that upstream's release workflow signed it. Without cosign (3 or
+#      later) it only says so
 #   2. checks that the new image still honors what this setup relies on:
 #      PROMETHEUS_EXTRA_ARGS; TEMPO_EXTRA_ARGS, whose flags the new Tempo must
 #      accept too (it exits on one it does not know, and the image then stops the
@@ -345,6 +347,27 @@ baseline() {
 	fi
 	echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}, $(total "$before_spans") spans in Tempo (${trace_days}d)"
 }
+# Checks that upstream signed the image of $version, with the command that its README has
+# under "Verifying Container Image Signatures", and that the image here is that one
+check_signature() {
+	local said signed digests
+	if ! command -v cosign >/dev/null; then
+		echo "   signature not checked, since cosign is not installed"
+		return
+	fi
+	said=$(cosign verify "$IMAGE:$version" \
+		--certificate-identity-regexp '^https://github\.com/grafana/shared-workflows/\.github/workflows/sign-and-attest\.yml@' \
+		--certificate-oidc-issuer https://token.actions.githubusercontent.com \
+		--certificate-github-workflow-repository grafana/docker-otel-lgtm 2>&1) ||
+		die "cosign cannot confirm that upstream signed $IMAGE:$version ($(grep -m1 '^Error: ' <<<"$said" | cut -c8-300)); nothing changed"
+	if podman image exists "$IMAGE:$version"; then
+		signed=$(grep '^\[' <<<"$said" | jq -r '.[].critical.image["docker-manifest-digest"]' | sort -u)
+		digests=$(podman image inspect "$IMAGE:$version" --format '{{range .RepoDigests}}{{println .}}{{end}}')
+		grep -qxF "$IMAGE@$signed" <<<"$digests" ||
+			die "the image here is not the one that upstream signed as $version, $signed; nothing changed"
+	fi
+	echo "   signed by upstream's release workflow"
+}
 # Checks that image $1, of release $version, honors what this setup relies on
 check_image() {
 	local from src prom_sh tempo_sh datasources tempo_flags rc said uids u
@@ -584,13 +607,16 @@ if [ "$dry" = 0 ]; then confirm "Update now?"; fi
 say "1/7 Pull $IMAGE:$version (the running stack is untouched)"
 if [ "$old" = "$version" ]; then
 	echo "   nothing to pull: this is the release that runs"
-elif [ "$dry" = 1 ]; then
-	echo "   [dry-run] podman pull $IMAGE:$version"
-elif podman pull -q "$IMAGE:$version" >/dev/null; then
-	echo "   pulled"
 else
-	podman image exists "$IMAGE:$version" || die "pull failed; nothing changed"
-	echo "   could not look for a newer copy; going on with the image that is here"
+	if [ "$dry" = 1 ]; then
+		echo "   [dry-run] podman pull $IMAGE:$version"
+	elif podman pull -q "$IMAGE:$version" >/dev/null; then
+		echo "   pulled"
+	else
+		podman image exists "$IMAGE:$version" || die "pull failed; nothing changed"
+		echo "   could not look for a newer copy; going on with the image that is here"
+	fi
+	check_signature
 fi
 
 say "2/7 Check the new image honors what this setup relies on"
