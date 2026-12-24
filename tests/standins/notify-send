@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# notify-send for the tests: it only notes what it was asked to show, on one line
+printf 'notify-send %s\n' "${*@Q}" >>"$FAKE/calls"

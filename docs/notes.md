@@ -76,12 +76,3 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 - Grafana's database does not use a write-ahead log (checked in a backup), so putting back the one
   file is safe.
 - The restart left a gap of 6 to 7 seconds. The script's header says 10 to 15.
-
-## Checked and fine
-
-- `quadlet … | grep -q` with `pipefail` in step 4 could fail by accident in theory. It did not in
-  300 runs with one unit, nor in 300 with five.
-- ShellCheck has one remark on each script, both harmless: SC2001 (style) in `otel-lgtm-update` and
-  SC2086 (info) in `otel-lgtm-update-check`, where the splitting is intended.
-- `shfmt` cannot parse line 181 of `otel-lgtm-update-check` (an array key with a colon in it); Bash
-  can.

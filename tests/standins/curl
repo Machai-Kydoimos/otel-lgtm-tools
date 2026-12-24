@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# curl for the tests: the real one, except that the fake web server at $WEB answers for the
+# outside hosts, each under its own name. Any other address is refused, the live stack's too.
+set -euo pipefail
+args=()
+for a in "$@"; do
+	case $a in
+	"$WEB"/*) ;;
+	https://hub.docker.com/* | https://api.github.com/* | https://raw.githubusercontent.com/*)
+		a=$WEB/${a#https://}
+		;;
+	http://* | https://*)
+		echo "curl $a" | tee -a "$FAKE/refused" >&2
+		exit 97
+		;;
+	esac
+	args+=("$a")
+done
+PATH=${PATH#*:} exec curl "${args[@]}" # this folder comes first in PATH

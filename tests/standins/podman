@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# podman for the tests. Its images, volumes and containers are files in $FAKE, laid out as
+# tests/machine.py says. It refuses a call that it does not know, which fails the test.
+set -euo pipefail
+printf 'podman %s\n' "$*" >>"$FAKE/calls"
+
+refuse() {
+	echo "podman $*" | tee -a "$FAKE/refused" >&2
+	exit 97
+}
+# The file that stands for the image named $1: it holds the image's release
+image() { printf '%s' "$FAKE/images/${1//\//%}"; }
+# The folder with what that image holds
+contents() { printf '%s' "$FAKE/releases/$(<"$(image "$1")")"; }
+
+case $1 in
+images)
+	for f in "$FAKE"/images/*; do
+		name=${f##*/}
+		echo "${name//%//}"
+	done
+	;;
+image)
+	case $2 in
+	exists) [ -e "$(image "$3")" ] ;;
+	inspect) cat "$(contents "$3")/env" ;;
+	*) refuse "$@" ;;
+	esac
+	;;
+pull) echo "${3##*:}" >"$(image "$3")" ;; # pull -q NAME
+tag) cp "$(image "$2")" "$(image "$3")" ;;
+rmi) rm "$(image "$2")" ;;
+volume) # volume inspect NAME --format …
+	[ -d "$FAKE/volumes/$3" ] || refuse "$@"
+	echo "$FAKE/volumes/$3"
+	;;
+unshare) exec "${@:2}" ;;
+exec) # exec CONTAINER printenv NAME, or exec CONTAINER env
+	[ -e "$FAKE/containers/$2" ] || refuse "$@"
+	env=$FAKE/releases/$(<"$FAKE/containers/$2")/env
+	case $3 in
+	printenv) sed -n "s/^$4=//p" "$env" ;;
+	env) cat "$env" ;;
+	*) refuse "$@" ;;
+	esac
+	;;
+run) # run … --entrypoint PROGRAM IMAGE ARGUMENT…
+	all=("$@")
+	while [ "$1" != --entrypoint ]; do shift; done
+	release=$(contents "$3")
+	case $2 in
+	cat) cat "$release/${4##*/}" ;;
+	sh) cat "$release/grafana-datasources.yaml" ;;
+	*/tempo)
+		read -r status said <"$release/tempo"
+		echo "$said"
+		exit "$status"
+		;;
+	*) refuse "${all[@]}" ;;
+	esac
+	;;
+*) refuse "$@" ;;
+esac

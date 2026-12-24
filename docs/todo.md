@@ -1,8 +1,7 @@
 # Questions and TODO
 
 Written on 2026-12-22 by the Claude Code session that added the Tempo check to `otel-lgtm-update`
-and reviewed the rest of that script. Nothing below has been started. Line numbers are those of
-`bin/otel-lgtm-update` in commit fc58886.
+and reviewed the rest of that script. What is done since then says so, with its date.
 
 ## Questions for the owner
 
@@ -14,7 +13,7 @@ and reviewed the rest of that script. Nothing below has been started. Line numbe
    in claude-statusline, or links?
 4. **Other people's setups:** settled on 2026-12-24. The names of the unit, volume and container and
    the ports were fixed in the script; now it reads them from the container file, so they need no
-   settings, and a test can run the script itself.
+   settings, and the tests run the script itself.
 5. **Container file, retention drop-in, timer and service:** the owner left them out on 2026-12-22.
    Should there be a made-up example, so that others can set this up?
 6. **Signatures:** if `cosign` is missing or cannot do its check, should the update stop, or only
@@ -26,14 +25,15 @@ and reviewed the rest of that script. Nothing below has been started. Line numbe
 
 ## TODO
 
+Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
+
 ### First
 
-- [ ] Run `otel-lgtm-update --dry-run 0.44.0` against the owner's real container file, with the
-      installed copy. It changes nothing. The new version has only seen stand-in files, because the
-      session that wrote it could not read `~/.config`. Expect the lines "TEMPO_EXTRA_ARGS: still
-      passed to Tempo" and "the new Tempo accepts it".
+- [x] Run `otel-lgtm-update --dry-run 0.44.0` against the owner's real container file, with the
+      installed copy. Passed on 2026-12-24, with the lines "TEMPO_EXTRA_ARGS: still passed to Tempo"
+      and "the new Tempo accepts it".
 
-### Problems in `otel-lgtm-update`, most serious first
+### Problems in the updater, most serious first
 
 - [ ] **1. Running it again for the pinned release deletes the way back.** That happens after an
       update that failed its checks, or to apply a changed setting. `stale` (line 142) then spares
@@ -69,19 +69,19 @@ and reviewed the rest of that script. Nothing below has been started. Line numbe
 
 ### The rest
 
-- [ ] Turn docs/tests-as-run.md into scripts, then delete it. Ideas that have not been tried:
-  - Dry runs: a stand-in `podman` and `curl` first in `PATH`, with a made-up volume and image list,
-    so that the test needs no live stack.
-  - Throwaway stack: made-up telemetry sent over OTLP instead of the owner's backup. Stand-ins for
-    `podman`, `systemctl` and `curl` that refuse every command naming the live unit, container,
-    volume or ports, so that a mistake fails the test instead of touching the live stack.
+- [ ] Turn the throwaway stack in docs/tests-as-run.md into a script, then delete that file. Its dry
+      runs are tests since 2026-12-24 (tests/test_update.py). Ideas that have not been tried:
+  - Made-up telemetry sent over OTLP instead of the owner's backup.
+  - Stand-ins for `podman`, `systemctl` and `curl` that refuse every command naming the live unit,
+    container, volume or ports, so that a mistake fails the test instead of touching the live stack.
   - One run could cover it all: an update that fails its last check, the printed rollback, then an
     update that passes.
 - [ ] Write a test for each problem above together with its fix.
 - [ ] Review `otel-lgtm-update-check`. It has been read, not reviewed.
 - [ ] Set up CI once the repository is on GitHub. claude-statusline is the model: actions pinned by
-      commit, read-only permissions, ShellCheck. Find out first whether a GitHub runner can run the
-      tests: they need Podman with Quadlet and the image.
+      commit, read-only permissions, ShellCheck. The tests need Podman for its quadlet, which GitHub's
+      Ubuntu 26.04 runner has (5.7.0, on 2026-12-24). Find out whether it can run the throwaway
+      stack too.
 - [ ] Write a full README: requirements, a setup example (question 5), installing (question 3),
       importing the dashboard.
 - [ ] Before the first push, look through the whole history for private data.

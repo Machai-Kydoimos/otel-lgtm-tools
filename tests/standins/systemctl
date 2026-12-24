@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# systemctl for the tests. Starting a unit makes its container run the release that the
+# container file pins at that moment. It refuses a unit that the machine does not have.
+set -euo pipefail
+printf 'systemctl %s\n' "$*" >>"$FAKE/calls"
+
+refuse() {
+	echo "systemctl $*" | tee -a "$FAKE/refused" >&2
+	exit 97
+}
+
+case "$*" in
+"--user daemon-reload" | "--user start otel-lgtm-update-check.service") ;;
+"--user start "* | "--user restart "* | "--user stop "*)
+	[ -e "$FAKE/units/$3" ] || refuse "$@"
+	{
+		read -r file
+		read -r container
+	} <"$FAKE/units/$3"
+	rm -f "$FAKE/containers/$container"
+	if [ "$2" = stop ]; then exit; fi
+	if [ -e "$FAKE/start-fails" ]; then exit 1; fi
+	sed -n 's#^Image=.*:##p' "$file" >"$FAKE/containers/$container"
+	touch "$FAKE/restarted"
+	;;
+*) refuse "$@" ;;
+esac

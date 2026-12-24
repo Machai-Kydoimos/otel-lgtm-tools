@@ -5,3 +5,11 @@ CLAUDE.local.md
 # Backups of the stack: they hold real telemetry
 *.tar.gz
 *.grafana.db
+
+# uv, and the caches of what it runs
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.rumdl_cache/
