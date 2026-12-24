@@ -11,6 +11,7 @@ refuse() {
 
 case "$*" in
 "--user daemon-reload" | "--user start otel-lgtm-update-check.service") ;;
+"--user is-enabled --quiet "*) [ -e "$FAKE/units/$4" ] ;;
 "--user start "* | "--user restart "* | "--user stop "*)
 	if [ -e "$FAKE/hangs" ] && [[ $* == *"$(<"$FAKE/hangs")"* ]]; then : >"$FAKE/hanging" && exec sleep 30; fi # as in podman
 	[ -e "$FAKE/units/$3" ] || refuse "$@"

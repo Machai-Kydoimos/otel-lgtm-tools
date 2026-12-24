@@ -13,6 +13,9 @@ rootless Podman, Quadlet and systemd:
 - `dashboards/claude-code-usage.json` is a Grafana dashboard of Claude Code's cost, tokens and
   sessions.
 
+`tools/install.sh` copies the two scripts to `~/.local/bin`, and keeps the copies that it replaces.
+With `-n` it only shows what would change.
+
 They were written for one machine's setup, which [docs/notes.md](docs/notes.md) describes. The known
 problems are in [docs/todo.md](docs/todo.md): read them before you use the update script.
 

@@ -11,6 +11,7 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   documents the format of the notice.
 - claude-statusline reads that notice (`statusline.sh`, "otel-lgtm update notice"), so a new format
   needs a change there too. It calls the notice stale after 3 days.
+- Both run from `~/.local/bin`, where `tools/install.sh` copies them. The service has that path in it.
 - `otel-lgtm-update VERSION` is run by hand. At the end it starts `otel-lgtm-update-check.service`,
   to refresh the notice.
 - The dashboard is in the live Grafana's database only (version 3 on 2026-12-22). The file here is

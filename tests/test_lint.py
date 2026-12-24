@@ -16,7 +16,7 @@ from machine import ROOT, STANDINS, command
 if TYPE_CHECKING:
     from pathlib import Path
 
-SCRIPTS = (*sorted(ROOT.glob("bin/*")), *sorted(STANDINS.iterdir()))
+SCRIPTS = tuple(sorted([*ROOT.glob("bin/*"), *ROOT.glob("tools/*"), *STANDINS.iterdir()]))
 LINTERS: dict[str, tuple[str | Path, ...]] = {
     "shellcheck": ("shellcheck", *SCRIPTS),
     "shfmt": ("shfmt", "--diff", *SCRIPTS),

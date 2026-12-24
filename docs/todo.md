@@ -5,12 +5,11 @@ and reviewed the rest of that script. What is done since then says so, with its 
 
 ## Questions for the owner
 
-1. **The problems below:** should they all be fixed? The owner was asked on 2026-12-22 and has not
-   decided yet.
+1. **The problems below:** settled on 2026-12-24. All of them get fixed.
 2. **GitHub:** may the session create the public repository `Machai-Kydoimos/otel-lgtm-tools` and
    push to it?
-3. **Installing:** how should `~/.local/bin` follow this repository: copies made by an installer, as
-   in claude-statusline, or links?
+3. **Installing:** settled on 2026-12-24. `~/.local/bin` gets copies, made by `tools/install.sh`:
+   with links, switching branches would change what the daily check runs.
 4. **Other people's setups:** settled on 2026-12-24. The names of the unit, volume and container and
    the ports were fixed in the script; now it reads them from the container file, so they need no
    settings, and the tests run the script itself.
