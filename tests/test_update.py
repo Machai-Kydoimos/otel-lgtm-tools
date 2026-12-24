@@ -344,10 +344,21 @@ def test_rollback_keeps_later_settings(updated: Machine) -> None:
 
 def test_rollback_of_a_stack_that_is_down(updated: Machine) -> None:
     """When nothing answers, there is nothing to compare with, but still a way back."""
-    updated.web.down = True
+    updated.web.refused = {"/": 503}
     (updated.fake / "containers/otel-lgtm").unlink()
     result = updated.update("--rollback", "--yes")
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "baseline: none, since Grafana does not answer" in result.stdout
+    assert_back(updated)
+
+
+def test_rollback_with_half_a_baseline(updated: Machine) -> None:
+    """What broke in the new release must not stop the way back; what still answers counts."""
+    updated.web.refused = {f"{PROXY}/loki": 502}
+    result = updated.update("--rollback", "--yes")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "12 sessions in Prometheus (was 12)" in result.stdout
+    assert "Loki today $3.21 (was $?)" in result.stdout
     assert_back(updated)
 
 
@@ -503,6 +514,41 @@ def test_wrong_arguments(machine: Machine, args: tuple[str, ...], status: int, s
     result = machine.update(*args)
     assert (result.returncode, said in result.stderr) == (status, True), result.stderr
     assert machine.files() == before
+
+
+@pytest.mark.parametrize("program", ["jq", "sqlite3"])
+def test_missing_program(machine: Machine, program: str) -> None:
+    """It says at once what it lacks, not halfway through."""
+    result = machine.update("--dry-run", "0.44.0", PATH=machine.path_without(program))
+    assert result.returncode == 1
+    assert f"{program} is needed, and is not installed" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        "/api/search",
+        *(f"{PROXY}/{part}" for part in ("prometheus", "loki", "tempo/api", "tempo/status")),
+    ],
+)
+def test_data_that_it_cannot_read(machine: Machine, refused: str) -> None:
+    """The checks after the update would fail too, on a stack that it had changed by then."""
+    machine.web.refused = {refused: 401}
+    before = machine.files()
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 1
+    assert "(does it ask for a login?); nothing changed" in result.stderr
+    assert machine.files() == before
+
+
+def test_update_of_a_stack_that_is_down(machine: Machine) -> None:
+    """The new release may be what repairs it, so this goes on, but says what it cannot tell."""
+    machine.web.refused = {"/api/": 503, "/v1/": 503}  # but not Docker Hub
+    (machine.fake / "containers/otel-lgtm").unlink()
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert "nothing will tell whether data was lost" in result.stdout
+    assert machine.running() == "0.44.0"
 
 
 HUB = "/hub.docker.com/v2/repositories/grafana/otel-lgtm/tags"

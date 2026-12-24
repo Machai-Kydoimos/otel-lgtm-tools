@@ -87,8 +87,9 @@ class FakeWeb:
     The curl stand-in sends every outside host here, its name as the first part of the path.
     `pages` has the answers by path, and `sums` those to the data queries, by a word that only
     this query has, or by the day whose spans it counts. `pages_after` and `sums_after` replace
-    some of them once the stack was restarted, and with `down` nothing works before that. A path
-    without an answer is a 404, and `unknown` keeps it: the `machine` fixture fails on one.
+    some of them once the stack was restarted. `refused` has a status for paths that begin with a
+    text, until then. A path without an answer is a 404, and `unknown` keeps it: the `machine`
+    fixture fails on one.
     """
 
     def __init__(self) -> None:
@@ -103,7 +104,7 @@ class FakeWeb:
             "300 days ago": 1200,
         }
         self.sums_after: dict[str, float] = {}
-        self.down = False
+        self.refused: dict[str, int] = {}
         self.restarted = Path("/nonexistent")
         features = "exemplar-storage,created-timestamp-zero-ingestion"
         self.pages: dict[str, Page] = {
@@ -153,8 +154,9 @@ class FakeWeb:
         self.asked.append(url)
         path, _, query = url.partition("?")
         restarted = self.restarted.exists()
-        if self.down and not restarted:
-            return 503, ""
+        for beginning, status in self.refused.items():
+            if path.startswith(beginning) and not restarted:
+                return status, ""
         sums = self.sums | (self.sums_after if restarted else {})
         pages = self.pages | (self.pages_after if restarted else {})
         if path == "/api/search":
@@ -325,6 +327,18 @@ class Machine:
             "FAKE": str(self.fake),
             "WEB": f"http://{self.web.address}",
         }
+
+    def path_without(self, program: str) -> str:
+        """Return a PATH that has all the usual programs but one."""
+        folders = []
+        for programs in (STANDINS, Path("/usr/bin")):
+            folder = self.fake.parent / f"without {program}" / programs.name
+            folder.mkdir(parents=True)
+            for path in programs.iterdir():
+                if path.name != program:
+                    (folder / path.name).symlink_to(path)
+            folders.append(str(folder))
+        return ":".join(folders)
 
     def run(self, *argv: str | Path, stdin: str = "", **env: str) -> Result:
         """Run a command on this machine."""

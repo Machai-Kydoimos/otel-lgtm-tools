@@ -170,6 +170,7 @@ SPANS='%7Bresource.service.name%3D%22claude-code%22%7D%7Ccount_over_time()'
 # a new Tempo might not read what an old one wrote; one by one, since a query may cover 24 h
 spans() {
 	local day
+	[ "$trace_days" -gt 0 ] || return 0
 	for ((day = 0; day < trace_days; day++)); do
 		printf 'url = "%s/tempo/api/metrics/query?q=%s&start=%d&end=%d"\n' "$PROXY" "$SPANS" $((asof - (day + 1) * 86400)) $((asof - day * 86400))
 	done | curl -fsS -m 10 --fail-early -K - | jq -rs 'map(.series[0].value // 0) | join(" ")'
@@ -318,18 +319,30 @@ confirm() {
 }
 # The sum of what spans prints, or ? when it is empty
 total() { awk '{for (i = 1; i <= NF; i++) sum += $i} END {print sum == "" ? "?" : sum}' <<<"$1"; }
-# What the data checks compare with, read before anything changes
+# What the data checks compare with, read before anything changes. A stack that does not
+# answer at all may be what the update is to repair. But where only the data cannot be read,
+# as with a Grafana that asks for a login, the checks would fail after the update too
 baseline() {
+	local unread=0 keeps
 	asof=$(date +%s)
 	midnight=$(date -d "$(date -d "@$asof" +%F)" +%s)
-	before_sessions=$(prom "$SESSIONS" 2>/dev/null) || before_sessions=''
-	before_samples=$(prom "$SAMPLES" 2>/dev/null) || before_samples=''
-	before_dash=$(dashboards 2>/dev/null) || before_dash=''
-	before_loki=$(loki_today 2>/dev/null) || before_loki=''
+	before_sessions='' before_samples='' before_dash='' before_loki='' before_spans='' trace_days=0
+	if ! curl -fs -m 10 -o /dev/null "$G/api/health"; then
+		echo "   baseline: none, since Grafana does not answer, so nothing will tell whether data was lost"
+		return
+	fi
+	before_sessions=$(prom "$SESSIONS") || unread=1
+	before_samples=$(prom "$SAMPLES") || unread=1
+	before_dash=$(dashboards) || unread=1
+	before_loki=$(loki_today) || unread=1
+	keeps=$(tempo_keeps) || unread=1
 	# Tempo may delete the oldest day that it keeps at any time, so that one is no loss
-	trace_days=$(for keeps in "$(tempo_keeps 2>/dev/null)" "$tempo_retention"; do seconds "$keeps"; done |
+	trace_days=$(for keeps in "$keeps" "$tempo_retention"; do seconds "$keeps"; done |
 		awk '$1 > 0 {days = int($1 / 86400) - 1; if (min == "" || days < min) min = days} END {print min + 0}')
-	before_spans=$(spans 2>/dev/null) || before_spans=''
+	before_spans=$(spans) || unread=1
+	if [ "$unread" = 1 ] && [ "$mode" = update ]; then
+		die "Grafana does not give the data to compare after the update (does it ask for a login?); nothing changed. If the stack is broken already, stop it first to update it anyway: systemctl --user stop $UNIT"
+	fi
 	echo "   baseline: ${before_sessions:-?} sessions in Prometheus (14d), ${before_samples:-?} cost samples in its last 3 h, ${before_dash:-?} dashboards, Loki today \$${before_loki:-?}, $(total "$before_spans") spans in Tempo (${trace_days}d)"
 }
 # Checks that image $1, of release $version, honors what this setup relies on
@@ -490,6 +503,9 @@ roll_back() {
 }
 
 say "Pre-flight"
+for program in curl jq podman sqlite3; do
+	command -v "$program" >/dev/null || die "$program is needed, and is not installed"
+done
 [ "$(grep -c "^Image=$IMAGE:" "$QUADLET")" = 1 ] || die "expected exactly one 'Image=$IMAGE:…' line in $QUADLET"
 old_tag=$(sed -n "s#^Image=$IMAGE:##p" "$QUADLET")
 old=$old_tag
@@ -518,7 +534,6 @@ ROLLBACK_REPO=localhost/${UNIT%.service}
 echo "   stack: $UNIT, container $CONTAINER, volume $VOLUME, Grafana on ${G#http://}"
 tempo_args=$(setting TEMPO_EXTRA_ARGS)
 tempo_retention=$(grep -oP 'backend-worker\.compaction\.block-retention[= ]\K\S+' <<<"$tempo_args" | tail -n1) || tempo_retention=''
-command -v sqlite3 >/dev/null || die "sqlite3 is needed to snapshot Grafana's database (dnf install sqlite)"
 [[ $KEEP_BACKUPS =~ ^[1-9][0-9]*$ ]] || die "OTEL_LGTM_KEEP_BACKUPS must be 1 or more (the newest backup is the rollback's)"
 mnt=$(podman volume inspect "$VOLUME" --format '{{.Mountpoint}}')
 sessions=$(pgrep -fc '(^|/)claude( |$)' || true)
