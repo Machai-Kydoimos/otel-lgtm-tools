@@ -80,9 +80,13 @@ The live stack keeps a year of traces since 2026-12-22, and a year of metrics si
 ## Loki's limits
 
 - It deletes nothing: `/config` has `retention_enabled: false` for its compactor.
-- A chart may cover 30 days (`max_query_length`); one over more fails with "the query time range
-  exceeds the limit". `-store.max-query-length=8784h` makes that a year. Each of the dashboard's
-  charts then took 0.6 s at most, over a year in which half had logs (tested on a copy).
+- One query may cover 30 days (`max_query_length`); a longer one fails with "the query time range
+  exceeds the limit". `-store.max-query-length=8784h` makes that a year.
+- Charts in a browser stay within the 30 days in any case: Grafana splits their queries into single
+  days (its feature `lokiQuerySplitting`). For the dashboard over a year that makes 1,837 requests,
+  which took 42 s. With `GF_FEATURE_TOGGLES_lokiQuerySplitting=false` in the container's environment
+  it was 12 requests in 5 s, with the same values; but then a year does need the longer limit. (Tested
+  on 2026-12-25 with a made-up year of 24,000 API requests.)
 - `-verify-config` tries flags without starting anything. It exits with 2 on one that it refuses, and
   with 1 when the configuration as a whole is wrong.
 
