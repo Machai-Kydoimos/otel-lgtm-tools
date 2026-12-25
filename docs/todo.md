@@ -6,8 +6,8 @@ and reviewed the rest of that script. What is done since then says so, with its 
 ## Questions for the owner
 
 1. **The problems below:** settled on 2026-12-24. All of them get fixed.
-2. **GitHub:** settled on 2026-12-24. The public repository `Machai-Kydoimos/otel-lgtm-tools` comes
-   last, after the full README and CI. Creating it and the first push still need the owner's OK.
+2. **GitHub:** settled on 2026-12-24. The public repository `Machai-Kydoimos/otel-lgtm-tools` came
+   last, after the full README and CI: on 2026-12-25, with the owner's OK.
 3. **Installing:** settled on 2026-12-24. `~/.local/bin` gets copies, made by `tools/install.sh`:
    with links, switching branches would change what the daily check runs.
 4. **Other people's setups:** settled on 2026-12-24. The names of the unit, volume and container and
@@ -103,6 +103,6 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       rehearsal.
 - [x] Write a full README: requirements, a setup example (question 5), installing, importing the
       dashboard. Done on 2026-12-25. The example is in `examples/`, and the tests run on its settings.
-- [ ] Before the first push, look through the whole history for private data, and split commit
-      d6fd6da, "Add the Claude Code Usage dashboard": it also has nearly all of the docs that the
-      message of the next one, 9ba933a, describes.
+- [x] Before the first push, look through the whole history for private data, and split the commit
+      "Add the Claude Code Usage dashboard": it also had nearly all of the docs that the message of
+      the next one describes. Done on 2026-12-25. Nothing private was in there.

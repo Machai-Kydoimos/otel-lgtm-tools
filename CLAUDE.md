@@ -20,9 +20,9 @@ Claude Code sessions keep sending to it, probably this one too.
   what `otel-lgtm-update` does to a stack, also run `uv run pytest -m rehearsal`: it updates and
   rolls back throwaway stacks with their own names, ports and volumes, in about 3 minutes.
 
-## This repository is going to be public
+## This repository is public
 
-The owner chose a public repository under Machai-Kydoimos on GitHub, with the MIT license.
+It is Machai-Kydoimos/otel-lgtm-tools on GitHub, with the MIT license.
 
 - Keep out of files, commits, issues and pull requests: usage figures, costs, session ids, prompts,
   email addresses, home folder paths, and anything from a backup.
@@ -37,7 +37,6 @@ The owner chose a public repository under Machai-Kydoimos on GitHub, with the MI
   linters, and has to pass before you call anything done.
 - claude-statusline reads the notice that `otel-lgtm-update-check` writes, so a new format has to
   change in both places. The script's header describes it.
-- Ask before you create the GitHub repository or push. Merge a pull request only when the owner
-  asks for it.
+- Ask before you push. Merge a pull request only when the owner asks for it.
 - Ask before you rely on anything that would have to be installed, and say why it helps.
 - US English; dates as 2026-12-22; 24-hour times.
