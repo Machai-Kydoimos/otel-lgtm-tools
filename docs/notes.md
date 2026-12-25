@@ -32,6 +32,7 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   `/api/datasources/proxy/uid/<uid>/`, and stops before it changes anything when it cannot.
 - `curl`, `jq`, `podman` and `sqlite3`. `cosign` 3 or later is optional: without it, the image's
   signature is not checked.
+- Bash 5.3, until problem 10 in docs/todo.md is fixed.
 
 ## The image
 
@@ -41,7 +42,12 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   scripts do the same with theirs (source). The image's README documents these variables under
   "Customize backend configuration".
 - The image has no `tar`: `podman exec … tar` fails, `podman cp` works.
-- It takes 2.8 GB per release.
+- It takes 2.8 GB per release, and about 1 GB of memory when it runs.
+- Its collector accepts metrics that tell only what was added since the last time (delta temporality)
+  and answers 200, but Prometheus never gets them, and nothing says so (tested on 0.44.0). That is
+  Claude Code's default, hence `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative`.
+- Grafana, Loki, Tempo and Pyroscope send usage reports to Grafana Labs by default. SECURITY.md has
+  the settings that stop them (tested on 0.44.0).
 - Upstream signs the digest of the multi-platform index, not that of the image for one platform.
   Podman lists both under `RepoDigests` (tested on 0.44.0). `cosign verify` takes about 3 s, and its
   exit status does not tell a wrong signature from a missing network: both are 1.

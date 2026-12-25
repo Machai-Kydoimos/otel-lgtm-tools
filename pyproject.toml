@@ -83,7 +83,7 @@ MD088.normalize-spaces = true
 # Names the docs use, each spelled one way outside code
 [tool.rumdl.MD044]
 names = [
-    "Anthropic", "Claude Code", "claude-statusline", "Docker Hub", "Fedora", "GitHub",
+    "Anthropic", "Claude Code", "claude-statusline", "Dependabot", "Docker Hub", "Fedora", "GitHub",
     "Grafana", "JSON", "Linux", "Loki", "Markdown", "OpenTelemetry", "otel-lgtm",
     "otel-lgtm-tools", "Podman", "Prometheus", "Pyroscope", "Python", "ShellCheck",
     "SQLite", "Ubuntu",
@@ -99,6 +99,7 @@ on-missing-tool-binary = "fail"
 on-unknown-language-tag = "fail"
 
 [tool.rumdl.code-block-tools.languages]
+ini = { enabled = false }
 json = { lint = ["jq"] }
 shell = { lint = ["shellcheck"] }
 text = { enabled = false }

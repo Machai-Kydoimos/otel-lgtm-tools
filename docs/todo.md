@@ -79,6 +79,13 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       ignore for how long to keep metrics.** It deletes older ones as soon as it starts. Since
       2026-12-25 all three programs are tried with their settings before the stack is touched, and the
       check of the sessions goes back as far as metrics are kept, not just 14 days.
+- [ ] **10. With a Bash before 5.3, a failed run can end too early.** Found on 2026-12-25 by running
+      the tests on Debian 13, which has 5.2. There, a bare `return` in a function that a trap calls
+      hands on the status of what failed, and the script stops: before it says that there is no older
+      release to go back to, and after a Ctrl-C in a rollback with another exit status. With
+      `return 0` in their place, all tests pass there.
+- [ ] **11. Other users can read the backups**, if your home folder lets them in. The backups hold the
+      telemetry, so nobody but their owner should. Found on 2026-12-25.
 
 ### The rest
 
@@ -89,12 +96,13 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [x] Write a test for each problem above together with its fix.
 - [x] Review `otel-lgtm-update-check`. Done on 2026-12-24: it missed some of upstream's ways to mark
       a security fix, and promised a longer gap than there is.
-- [ ] Set up CI once the repository is on GitHub. claude-statusline is the model: actions pinned by
-      commit, read-only permissions, ShellCheck. The tests need Podman for its quadlet, which GitHub's
-      Ubuntu 26.04 runner has (5.7.0, on 2026-12-24). Find out whether it can run the rehearsal too.
-- [ ] Write a full README: requirements, a setup example (question 5), installing, importing the
-      dashboard. It has to name `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative`:
-      without it, Prometheus drops Claude Code's metrics and nothing says so.
+- [x] Set up CI, with claude-statusline as the model: actions pinned by commit, and read-only
+      permissions. Done on 2026-12-25. The tests pass in a container with the Ubuntu 26.04 and the
+      Podman 5.7.0 of GitHub's runner.
+- [ ] After the first push, see that CI passes on GitHub too. Find out whether its runner can run the
+      rehearsal.
+- [x] Write a full README: requirements, a setup example (question 5), installing, importing the
+      dashboard. Done on 2026-12-25. The example is in `examples/`, and the tests run on its settings.
 - [ ] Before the first push, look through the whole history for private data, and split commit
       d6fd6da, "Add the Claude Code Usage dashboard": it also has nearly all of the docs that the
       message of the next one, 9ba933a, describes.

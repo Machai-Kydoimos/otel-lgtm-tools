@@ -29,7 +29,8 @@ def test_nothing_private() -> None:
         f"{path.relative_to(ROOT)}:{number}: {what}"
         for path in paths
         if path.is_file()
-        for number, line in enumerate(path.read_text().splitlines(), 1)
+        # The picture is no text, but can carry some
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
         for what, pattern in PRIVATE.items()
         if re.search(pattern, line)
     ]
