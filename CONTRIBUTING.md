@@ -81,8 +81,9 @@ wrong for one line, say why on that line.
 ### CI and Dependabot
 
 CI (`.github/workflows/ci.yml`) runs `uv run pytest` on every push to `main` and on every pull
-request, on GitHub's newest Ubuntu. A new push to a pull request cancels the run that it replaces. The
-rehearsal is not part of it.
+request, twice: on GitHub's newest Ubuntu, and in a container with Debian 13, whose Bash 5.2 and
+Podman 5.4 are the oldest that the README names. A new push to a pull request cancels the run that it
+replaces. The rehearsal is not part of it.
 
 Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to `uv.lock` every
 Monday morning, each tested by CI. It leaves out versions less than a week old, by when a broken or

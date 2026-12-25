@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import signal
 import sqlite3
@@ -378,6 +379,8 @@ def test_ctrl_c_says_how_to_go_on(machine: Machine) -> None:
 @pytest.mark.parametrize("how", ["tar fails", "sqlite3 fails", "Ctrl-C"])
 def test_failed_backup_does_not_count(machine: Machine, how: str) -> None:
     """Half a backup leaves nothing behind that could push out a good one, not even its name."""
+    if how == "tar fails" and os.geteuid() == 0:
+        pytest.skip("root can read everything, and CI runs one job as root")
     old = machine.backups / "lgtm-data-v0.42.0-2026-11-06-090000.tar.gz"
     machine.backups.mkdir(parents=True)
     old.touch()

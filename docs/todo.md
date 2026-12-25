@@ -79,11 +79,11 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       ignore for how long to keep metrics.** It deletes older ones as soon as it starts. Since
       2026-12-25 all three programs are tried with their settings before the stack is touched, and the
       check of the sessions goes back as far as metrics are kept, not just 14 days.
-- [ ] **10. With a Bash before 5.3, a failed run can end too early.** Found on 2026-12-25 by running
+- [x] **10. With a Bash before 5.3, a failed run could end too early.** Found on 2026-12-25 by running
       the tests on Debian 13, which has 5.2. There, a bare `return` in a function that a trap calls
-      hands on the status of what failed, and the script stops: before it says that there is no older
-      release to go back to, and after a Ctrl-C in a rollback with another exit status. With
-      `return 0` in their place, all tests pass there.
+      hands on the status of what failed, and the script stopped: before it said that there is no
+      older release to go back to, and after a Ctrl-C in a rollback with another exit status. Fixed
+      on 2026-12-25, and CI has a job on Debian 13.
 - [ ] **11. Other users can read the backups**, if your home folder lets them in. The backups hold the
       telemetry, so nobody but their owner should. Found on 2026-12-25.
 

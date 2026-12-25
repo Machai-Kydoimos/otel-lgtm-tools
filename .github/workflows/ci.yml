@@ -40,3 +40,36 @@ jobs:
       # versions that a local `uv run pytest` does.
       - run: uv sync --locked
       - run: uv run pytest -v
+
+  debian:
+    # The oldest tools that the README names. Bash 5.2 leaves a trap in another way than 5.3 does,
+    # which once cut off what a failed update says; and Podman 5.4 brings an older quadlet. The
+    # image is a tag: Debian 13 keeps these versions through its point releases.
+    name: Debian 13 (Bash 5.2, Podman 5.4)
+    runs-on: ubuntu-latest
+    container: debian:13 # zizmor: ignore[unpinned-images] it tests what Debian 13 has today
+    timeout-minutes: 10
+    steps:
+      # git before checkout, which otherwise fetches the tree without a repository. It has to be
+      # told that this folder, which is not root's, is all right
+      - name: Install Debian's own tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl git jq podman sqlite3 systemd
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Tool versions
+        run: |
+          bash --version | head -1
+          podman --version
+          systemctl --version | head -1
+          jq --version
+          sqlite3 --version
+          curl --version | head -1
+          awk -W version 2>&1 | head -1
+      - run: uv sync --locked
+      - run: uv run pytest -v

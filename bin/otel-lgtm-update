@@ -245,14 +245,14 @@ way_back() {
 	copy=$(copies | tail -n1)
 	if [ -z "$copy" ]; then
 		no_way_back="no update has left a copy of $QUADLET"
-		return
+		return 0
 	fi
 	back_stamp=${copy##*.bak-}
 	for back_data in "$BACKUPS/$VOLUME"-v*-"$back_stamp".tar.gz; do break; done
 	back_db=${back_data%.tar.gz}.grafana.db
 	if [ ! -e "$back_data" ] || [ ! -e "$back_db" ]; then
 		no_way_back="the update of $back_stamp left a copy of the Quadlet, but its backup is not in $BACKUPS"
-		return
+		return 0
 	fi
 	back=${back_data#"$BACKUPS/$VOLUME-v"} back=${back%"-$back_stamp.tar.gz"}
 	if ! newer "$1" "$back"; then
@@ -268,7 +268,9 @@ way_back() {
 # How to call this script again for the same stack
 again=${OTEL_LGTM_QUADLET:+OTEL_LGTM_QUADLET=$(printf '%q' "$QUADLET") }
 again+=${OTEL_LGTM_BACKUPS:+OTEL_LGTM_BACKUPS=$(printf '%q' "$BACKUPS") }$(printf '%q' "$0")
-# How to go on from here, for a stack that was changed
+# How to go on from here, for a stack that was changed. The traps below call this. Before Bash
+# 5.3, a bare return under a trap hands on the failure that sprang it, and the script would
+# stop there: hence the return 0, here and in way_back
 way_out() {
 	echo
 	if [ "$mode" = rollback ]; then
@@ -278,7 +280,7 @@ way_out() {
 		else
 			echo "The rollback did not finish. To do it again: $again --rollback"
 		fi
-		return
+		return 0
 	fi
 	echo "To restart and check $version again (this deletes nothing): $again $version"
 	way_back "$version"

@@ -32,7 +32,8 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   `/api/datasources/proxy/uid/<uid>/`, and stops before it changes anything when it cannot.
 - `curl`, `jq`, `podman` and `sqlite3`. `cosign` 3 or later is optional: without it, the image's
   signature is not checked.
-- Bash 5.3, until problem 10 in docs/todo.md is fixed.
+- Bash 5.2 or later. Before 5.3, a bare `return` in a function that a trap calls hands on the status
+  of the command that sprang the trap, not of the last one in the function (tested on 5.2.37).
 
 ## The image
 

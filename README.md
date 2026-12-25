@@ -45,8 +45,9 @@ go on with [the tools](#install-the-tools).
 ### Requirements
 
 - Linux with systemd, and Podman with Quadlet. Everything runs as your own user, without root. The
-  tools are developed on Fedora 43 (Podman 5.8), and CI tests them on Ubuntu 26.04 (Podman 5.7).
-- Bash 5.3, curl, jq and SQLite's `sqlite3`.
+  tools are developed on Fedora 43 (Podman 5.8), and CI tests them on Ubuntu 26.04 (Podman 5.7) and
+  Debian 13 (Podman 5.4).
+- Bash 5.2 or later, curl, jq and SQLite's `sqlite3`.
 - About 6 GB of disk for the image, since the release before the present one is kept too, and 1 GB
   of memory.
 - Optional: [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later, to
