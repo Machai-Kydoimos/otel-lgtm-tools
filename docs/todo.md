@@ -27,9 +27,9 @@ and reviewed the rest of that script. What is done since then says so, with its 
    a rollback. See "What a restart loses" in docs/notes.md.
 10. **Metrics:** settled on 2026-12-25. Prometheus's default of 15 days was not intended: it keeps a
     year now, as Tempo does. Loki keeps everything anyway, and a chart of it may cover a year.
-11. **The dashboard over a long time:** its charts by the hour add up the one hour before each point.
-    Over a year, Grafana draws a point only every few hours, so the rest of them is left out. Should
-    the dashboard get charts by the day as well?
+11. **The dashboard over a long time:** settled on 2026-12-25. Its charts by the hour left out most
+    hours over a year. Now each bar adds up all the time until the next one, and the charts by the day
+    have one bar for each. See "The dashboard" in docs/notes.md.
 
 ## TODO
 

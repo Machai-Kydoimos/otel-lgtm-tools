@@ -86,6 +86,20 @@ The live stack keeps a year of traces since 2026-12-22, and a year of metrics si
 - `-verify-config` tries flags without starting anything. It exits with 2 on one that it refuses, and
   with 1 when the configuration as a whole is wrong.
 
+## The dashboard
+
+- Each point of a chart is about all the time until the next one, so nothing is left out: that is an
+  hour when it shows a day, and a day when it shows a year. Until 2026-12-25 it was a fixed hour, so
+  over a year only one hour in twelve showed.
+- Its bars stand where their time begins, by a negative `offset`. Loki takes `-24h` or milliseconds,
+  but not `-1d`, which is how Grafana would write a step of a day (tested).
+- Bars of 3 hours and more count from midnight UTC in the charts from Loki, and from local midnight
+  in those from Prometheus.
+- Sums from Loki are exact. Those from Prometheus are an estimate by `increase()`: 0.5 to 2% above
+  what was made up for the test, and more for a single bar.
+- Grafana draws no bar wider than 200 pixels. It writes "Data outside time range" across the charts
+  by the day when they show less than a day, because their only bar begins before that.
+
 ## Tempo's retention
 
 - `-backend-worker.compaction.block-retention` is the flag that deletes traces; the default is 336h

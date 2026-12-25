@@ -288,7 +288,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. Rolling 1-hour sum.",
+      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. One bar per hour; over a week one per 3 hours, over a month per 12 hours, over a year per day (UTC).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -300,10 +300,10 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 0,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
             "gradientMode": "none",
             "hideFrom": {
               "legend": false,
@@ -317,17 +317,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -351,6 +352,8 @@
         "y": 5
       },
       "id": 5,
+      "interval": "1h",
+      "maxDataPoints": 60,
       "options": {
         "annotations": {
           "clustering": -1,
@@ -376,13 +379,13 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [1h]))",
+          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "{{model}}",
           "queryType": "range",
           "refId": "A"
         }
       ],
-      "title": "Cost per hour by model",
+      "title": "Cost by model",
       "type": "timeseries"
     },
     {
@@ -390,7 +393,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "From Loki: token counts on each api_request event — exact, including headless claude -p runs. Rolling 1-hour sums.",
+      "description": "From Loki: token counts on each api_request event — exact, including headless claude -p runs. One bar per hour; over a week one per 3 hours, over a month per 12 hours, over a year per day (UTC).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -402,10 +405,10 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 35,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
             "gradientMode": "none",
             "hideFrom": {
               "legend": false,
@@ -419,7 +422,7 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
@@ -430,6 +433,7 @@
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -453,6 +457,8 @@
         "y": 5
       },
       "id": 6,
+      "interval": "1h",
+      "maxDataPoints": 60,
       "options": {
         "annotations": {
           "clustering": -1,
@@ -478,7 +484,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap input_tokens [1h]))",
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap input_tokens [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "input",
           "queryType": "range",
           "refId": "A"
@@ -489,7 +495,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap output_tokens [1h]))",
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap output_tokens [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "output",
           "queryType": "range",
           "refId": "B"
@@ -500,7 +506,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_read_tokens [1h]))",
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_read_tokens [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "cacheRead",
           "queryType": "range",
           "refId": "C"
@@ -511,13 +517,13 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_tokens [1h]))",
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_tokens [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "cacheCreation",
           "queryType": "range",
           "refId": "D"
         }
       ],
-      "title": "Tokens by type (per hour)",
+      "title": "Tokens by type",
       "type": "timeseries"
     },
     {
@@ -525,7 +531,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. Rolling 1-hour sum; requests without an effort level show as none.",
+      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. One bar per hour; over a week one per 3 hours, over a month per 12 hours, over a year per day (UTC). Requests without an effort level show as none.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -537,10 +543,10 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 0,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
             "gradientMode": "none",
             "hideFrom": {
               "legend": false,
@@ -554,17 +560,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -588,6 +595,8 @@
         "y": 14
       },
       "id": 7,
+      "interval": "1h",
+      "maxDataPoints": 60,
       "options": {
         "annotations": {
           "clustering": -1,
@@ -613,7 +622,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (effort) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format effort=`{{ or .effort \"none\" }}` | unwrap cost_usd [1h]))",
+          "expr": "sum by (effort) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format effort=`{{ or .effort \"none\" }}` | unwrap cost_usd [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "{{effort}}",
           "queryType": "range",
           "refId": "A"
@@ -627,7 +636,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. Rolling 1-hour sum, grouped as Claude Code groups query_source: main (repl_main_thread…, sdk), subagent (agent:…, hook_agent), auxiliary (everything else).",
+      "description": "From Loki: each api_request event carries Claude Code's own cost for that request (cost_usd), so this is exact and includes headless claude -p runs. Rebuilt 2026-09-24; the Prometheus version undercounted short and resumed sessions. One bar per hour; over a week one per 3 hours, over a month per 12 hours, over a year per day (UTC). Grouped as Claude Code groups query_source: main (repl_main_thread…, sdk), subagent (agent:…, hook_agent), auxiliary (everything else).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -639,10 +648,10 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 0,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
             "gradientMode": "none",
             "hideFrom": {
               "legend": false,
@@ -656,17 +665,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -690,6 +700,8 @@
         "y": 14
       },
       "id": 8,
+      "interval": "1h",
+      "maxDataPoints": 60,
       "options": {
         "annotations": {
           "clustering": -1,
@@ -715,7 +727,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (source) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | unwrap cost_usd [1h]))",
+          "expr": "sum by (source) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | unwrap cost_usd [$__auto] offset -${__interval_ms}ms))",
           "legendFormat": "{{source}}",
           "queryType": "range",
           "refId": "A"
@@ -729,6 +741,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "description": "One bar per day, from midnight to midnight. The last one is today so far.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -740,8 +753,8 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
             "drawStyle": "bars",
             "fillOpacity": 60,
             "gradientMode": "none",
@@ -757,17 +770,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -791,6 +805,7 @@
         "y": 14
       },
       "id": 9,
+      "interval": "1d",
       "options": {
         "annotations": {
           "clustering": -1,
@@ -815,7 +830,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_session_count_total[1d]))",
+          "expr": "sum(increase(claude_code_session_count_total[$__interval] offset -$__interval)) or vector(0)",
           "legendFormat": "sessions",
           "refId": "A"
         }
@@ -828,6 +843,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "description": "One bar per day, from midnight to midnight. The last one is today so far.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -839,8 +855,8 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
             "drawStyle": "bars",
             "fillOpacity": 60,
             "gradientMode": "none",
@@ -856,17 +872,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -890,6 +907,7 @@
         "y": 23
       },
       "id": 10,
+      "interval": "1d",
       "options": {
         "annotations": {
           "clustering": -1,
@@ -914,9 +932,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (type) (increase(claude_code_lines_of_code_count_total[1d]))",
-          "legendFormat": "{{type}}",
+          "expr": "sum(increase(claude_code_lines_of_code_count_total{type=\"added\"}[$__interval] offset -$__interval)) or vector(0)",
+          "legendFormat": "added",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(claude_code_lines_of_code_count_total{type=\"removed\"}[$__interval] offset -$__interval)) or vector(0)",
+          "legendFormat": "removed",
+          "refId": "B"
         }
       ],
       "title": "Lines of code per day",
@@ -927,6 +954,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "description": "One bar per hour; over a week one per 3 hours, over a month per 12 hours, over a year per day.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -938,10 +966,10 @@
             "axisColorMode": "text",
             "axisLabel": "",
             "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 0,
+            "barAlignment": 1,
+            "barWidthFactor": 0.9,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
             "gradientMode": "none",
             "hideFrom": {
               "legend": false,
@@ -955,17 +983,18 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "auto",
+            "showPoints": "never",
             "showValues": false,
             "spanNulls": false,
             "stacking": {
               "group": "A",
-              "mode": "none"
+              "mode": "normal"
             },
             "thresholdsStyle": {
               "mode": "off"
             }
           },
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -989,6 +1018,8 @@
         "y": 23
       },
       "id": 11,
+      "interval": "1h",
+      "maxDataPoints": 60,
       "options": {
         "annotations": {
           "clustering": -1,
@@ -1013,9 +1044,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (decision) (increase(claude_code_code_edit_tool_decision_count_total[1h]))",
-          "legendFormat": "{{decision}}",
+          "expr": "sum(increase(claude_code_code_edit_tool_decision_count_total{decision=\"accept\"}[$__interval] offset -$__interval)) or vector(0)",
+          "legendFormat": "accept",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(claude_code_code_edit_tool_decision_count_total{decision=\"reject\"}[$__interval] offset -$__interval)) or vector(0)",
+          "legendFormat": "reject",
+          "refId": "B"
         }
       ],
       "title": "Edit decisions (accept vs reject)",
@@ -1026,7 +1066,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "From Loki: token counts on each api_request event — exact, including headless claude -p runs. Tokens per second over 10 minutes, by model:source:type:effort.",
+      "description": "From Loki: token counts on each api_request event — exact, including headless claude -p runs. Tokens per second over 10 minutes, or over all the time between two points when that is longer, by model:source:type:effort.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1088,6 +1128,7 @@
         "y": 31
       },
       "id": 12,
+      "interval": "10m",
       "options": {
         "annotations": {
           "clustering": -1,
@@ -1113,7 +1154,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap input_tokens [10m]))",
+          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap input_tokens [$__auto]))",
           "legendFormat": "{{model}}:{{source}}:input:{{effort}}",
           "queryType": "range",
           "refId": "A"
@@ -1124,7 +1165,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap output_tokens [10m]))",
+          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap output_tokens [$__auto]))",
           "legendFormat": "{{model}}:{{source}}:output:{{effort}}",
           "queryType": "range",
           "refId": "B"
@@ -1135,7 +1176,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap cache_read_tokens [10m]))",
+          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap cache_read_tokens [$__auto]))",
           "legendFormat": "{{model}}:{{source}}:cacheRead:{{effort}}",
           "queryType": "range",
           "refId": "C"
@@ -1146,7 +1187,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap cache_creation_tokens [10m]))",
+          "expr": "sum by (model, source, effort) (rate({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format source=`{{ if or (hasPrefix \"repl_main_thread\" .query_source) (eq .query_source \"sdk\") }}main{{ else if or (hasPrefix \"agent:\" .query_source) (eq .query_source \"hook_agent\") }}subagent{{ else if .query_source }}auxiliary{{ else }}none{{ end }}` | label_format effort=`{{ or .effort \"none\" }}` | unwrap cache_creation_tokens [$__auto]))",
           "legendFormat": "{{model}}:{{source}}:cacheCreation:{{effort}}",
           "queryType": "range",
           "refId": "D"

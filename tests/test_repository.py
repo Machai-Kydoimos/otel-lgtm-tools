@@ -1,12 +1,14 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
-"""What the repository holds: a dashboard that imports anywhere, and nothing private."""
+"""What the repository holds: a dashboard that shows everything, and nothing private."""
 
 from __future__ import annotations
 
 import json
 import re
 
-from machine import ROOT, command
+import pytest
+
+from machine import DASHBOARD, ROOT, command
 
 # What must not be published: see CLAUDE.md. A pattern does not match itself here.
 PRIVATE = {
@@ -36,10 +38,42 @@ def test_nothing_private() -> None:
 
 def test_dashboard_imports_anywhere() -> None:
     """It has no database id, and asks only for datasources that the image provides."""
-    text = (ROOT / "dashboards/claude-code-usage.json").read_text()
+    text = DASHBOARD.read_text()
     dashboard = json.loads(text)
     assert dashboard["id"] is None
     assert dashboard["uid"] == "claude-code-usage"
     uids = set(re.findall(r'"uid": "([^"]*)"', text))
     built_in = "-- Grafana --"  # every Grafana has it, for annotations
     assert uids == {"claude-code-usage", "loki", "prometheus", built_in}
+
+
+CHARTS = {
+    panel["title"]: panel
+    for panel in json.loads(DASHBOARD.read_text())["panels"]
+    if panel["type"] == "timeseries"
+}
+
+
+@pytest.mark.parametrize("title", CHARTS)
+def test_chart_leaves_no_time_out(title: str) -> None:
+    """Each point is about all the time until the next. A fixed hour would skip most of a year."""
+    chart = CHARTS[title]
+    step = {"loki": "$__auto", "prometheus": "$__interval"}[chart["datasource"]["type"]]
+    for target in chart["targets"]:
+        assert re.findall(r"\[(.*?)\]", target["expr"]) == [step]
+
+
+BARS = [title for title, it in CHARTS.items() if "bars" in json.dumps(it["fieldConfig"])]
+
+
+@pytest.mark.parametrize("title", BARS)
+def test_bar_stands_on_its_time(title: str) -> None:
+    """It begins at its point, and so adds up what came after that; and all of it is visible."""
+    chart = CHARTS[title]
+    look = chart["fieldConfig"]["defaults"]
+    assert (look["custom"]["barAlignment"], look["min"]) == (1, 0)
+    assert look["custom"]["stacking"]["mode"] == "normal"
+    # Loki's "offset" takes no days, and Grafana writes a step of 24 hours as 1d
+    step = {"loki": "${__interval_ms}ms", "prometheus": "$__interval"}[chart["datasource"]["type"]]
+    for target in chart["targets"]:
+        assert f"] offset -{step})" in target["expr"]

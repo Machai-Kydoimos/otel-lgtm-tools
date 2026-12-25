@@ -34,6 +34,7 @@ SILENCE: Page = (0, "")  # what takes the connection, but never answers
 ROOT = Path(__file__).resolve().parent.parent
 STANDINS = ROOT / "tests" / "standins"
 UPDATE = ROOT / "bin" / "otel-lgtm-update"
+DASHBOARD = ROOT / "dashboards" / "claude-code-usage.json"
 IMAGE = "docker.io/grafana/otel-lgtm"
 RETENTION = "-backend-worker.compaction.block-retention"
 # What the container file sets to keep metrics and traces for a year, and to let one query to Loki,

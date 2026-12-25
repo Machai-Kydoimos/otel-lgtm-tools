@@ -23,7 +23,7 @@ import time
 from contextlib import closing
 from functools import reduce
 from http.client import HTTPConnection, HTTPException
-from itertools import pairwise
+from itertools import chain, pairwise
 from operator import getitem
 from pathlib import Path
 from typing import TYPE_CHECKING, override
@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from machine import IMAGE, LOGS, PROXY, ROOT, TRACES, UPDATE, command
+from machine import DASHBOARD, IMAGE, LOGS, PROXY, ROOT, TRACES, UPDATE, command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -360,6 +360,21 @@ Restart=on-failure
         _, found = ask(self.grafana, "/api/search?type=dash-db")
         return {dashboard["title"] for dashboard in json.loads(found)} & {BEFORE, AFTER}
 
+    def panels(self) -> dict[str, float]:
+        """Ask all that our dashboard asks over a year, and add up what each panel gets."""
+        now = int(time.time())
+        year = {"from": str((now - 364 * DAY) * 1000), "to": str((now + 60) * 1000)}
+        sums = {}
+        for panel in json.loads(DASHBOARD.read_text())["panels"]:
+            how = {"intervalMs": DAY * 1000, "maxDataPoints": 366}
+            queries = [how | {"datasource": panel["datasource"]} | it for it in panel["targets"]]
+            status, said = ask(self.grafana, "/api/ds/query", {"queries": queries, **year})
+            assert status == OK, f"{panel['title']}: {said}"
+            results = json.loads(said)["results"].values()
+            columns = [frame["data"]["values"][1:] for it in results for frame in it["frames"]]
+            sums[panel["title"]] = round(sum(value or 0 for value in chain(*chain(*columns))), 2)
+        return sums
+
 
 @pytest.fixture
 def stack(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Stack]:
@@ -442,9 +457,11 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     assert stack.images() == [f"localhost/{stack.name}:rollback-v{stack.old}"]
     assert command("podman", "image", "exists", f"{IMAGE}:{stack.old}").returncode == 0
     stack.add_dashboard(AFTER)
-    year = {"start": int(time.time()) - 365 * DAY, "end": int(time.time()), "step": "1d"}
-    chart = urlencode({"query": '{service_name="claude-code"} | json', **year})
-    assert ask(stack.grafana, f"{PROXY}/loki/loki/api/v1/query_range?{chart}")[0] == OK
+    # The sessions go on, so what the charts show of the cost is between the totals before and after
+    earlier, later = stack.panels(), stack.panels()
+    total = "Cost (last 24h)"
+    for chart in ("Cost by model", "Cost by effort level", "Cost by source (main/subagent/aux)"):
+        assert 0 < earlier[total] <= earlier[chart] <= later[total]
 
     result = stack.update("--rollback", "--dry-run")
     assert result.returncode == 0, result.stdout + result.stderr
