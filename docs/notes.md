@@ -77,6 +77,9 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   the days up to an hour before.
 - After a start, Tempo says that it is ready within 2 s, but took 3 to 23 s to find its blocks. Until
   then it counts 0, with status 200.
+- Asked about a time from which it has a block in a format that it does not know, Tempo counts
+  nothing: it answers HTTP 500, such as "vParquet99 is not a valid block version" (tested with that
+  made-up format). It counts the other days as always.
 - A span that is more than 2 minutes old when it arrives is filed under the time of its arrival
   (`ingestion_time_range_slack`). Made-up old ones need another value there, in Tempo's
   configuration file (tested).

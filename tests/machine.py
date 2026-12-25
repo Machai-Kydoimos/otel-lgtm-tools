@@ -87,10 +87,10 @@ class FakeWeb:
 
     The curl stand-in sends every outside host here, its name as the first part of the path.
     `pages` has the answers by path, and `sums` those to the data queries, by a word that only
-    this query has, or by the day whose spans it counts. `pages_after` and `sums_after` replace
-    some of them once the stack was restarted. `refused` has a status for paths that begin with a
-    text, until then. A path without an answer is a 404, and `unknown` keeps it: the `machine`
-    fixture fails on one.
+    this query has, or by the day whose spans it counts. For a day it may be a text, too: the
+    error that Tempo answers then. `pages_after` and `sums_after` replace some of them once the
+    stack was restarted. `refused` has a status for paths that begin with a text, until then. A
+    path without an answer is a 404, and `unknown` keeps it: the `machine` fixture fails on one.
 
     After a restart, Tempo hides its newest 15 minutes, and counts nothing for the first `blind`
     queries: that is how many come before it has found its blocks.
@@ -98,7 +98,7 @@ class FakeWeb:
 
     def __init__(self) -> None:
         """Start serving, as a healthy stack and with nothing published."""
-        self.sums: dict[str, float] = {
+        self.sums: dict[str, float | str] = {
             "session_id": 12,  # sessions in Prometheus
             "[3h]": 340,  # cost samples in its last hours
             "unwrap": 3.21,  # today's cost in Loki
@@ -107,7 +107,7 @@ class FakeWeb:
             "5 days ago": 70,
             "300 days ago": 1200,
         }
-        self.sums_after: dict[str, float] = {}
+        self.sums_after: dict[str, float | str] = {}
         self.refused: dict[str, int] = {}
         self.blind = 0
         self.restarted = Path("/nonexistent")
@@ -161,24 +161,33 @@ class FakeWeb:
         restarted = self.restarted.exists()
         for beginning, status in self.refused.items():
             if path.startswith(beginning) and not restarted:
-                return status, ""
+                return status, json.dumps({"message": "refused", "statusCode": status})
         sums = self.sums | (self.sums_after if restarted else {})
         pages = self.pages | (self.pages_after if restarted else {})
+        if path in pages:
+            return pages[path]
         if path == "/api/search":
             return 200, json.dumps([{}] * int(sums["dash-db"]))
         if path == f"{PROXY}/tempo/api/metrics/query":
             age = int(time.time()) - int(query.rpartition("end=")[2])
             spans = sums.get(f"{age // 86400} days ago")
-            if restarted and (self.blind > 0 or age < 15 * 60):
-                self.blind -= 1
-                spans = None
-            return 200, json.dumps({"series": [{"value": spans}]} if spans else {})
+            return self.spans(None if restarted and self.hides(age) else spans)
         if path.endswith("/api/v1/query"):
             value = next(value for word, value in sums.items() if word in query)
             return 200, json.dumps({"data": {"result": [{"value": [0, str(value)]}]}})
-        if path not in pages:
-            self.unknown.append(url)
-        return pages.get(path, (404, ""))
+        self.unknown.append(url)
+        return 404, ""
+
+    def hides(self, age: int) -> bool:
+        """Say whether a Tempo that was restarted leaves out the spans up to this age."""
+        self.blind -= 1
+        return self.blind >= 0 or age < 15 * 60
+
+    def spans(self, count: float | str | None) -> Page:
+        """Answer as Tempo does when it has this many spans of a day, or cannot read them."""
+        if isinstance(count, str):
+            return 500, f"{count}\n"
+        return 200, json.dumps({"series": [{"value": count}]} if count else {}) + "\n"
 
 
 class Machine:

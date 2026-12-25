@@ -54,8 +54,8 @@ replaces it; `tools/install.sh -n` shows whether it still does.
 - [x] **3. Tempo's traces were not compared before and after.** Prometheus, Loki and Grafana were
       (step 6), so nobody would have noticed a new Tempo that cannot read the older traces. Fixed on
       2026-12-24: it counts the spans of each day that Tempo keeps, but for the last hour, and says
-      which day has fewer. The rehearsal showed why not the last hour: see "Counting traces" in
-      docs/notes.md.
+      which day has fewer, or what Tempo answers if it cannot read them. "Counting traces" in
+      docs/notes.md says why it does so.
 - [x] **4. Ctrl-C after the stack was changed printed no way back.** The ERR trap (line 135) does not
       see it. Fixed on 2026-12-24: it says how to go on, as after a failed check. A closed terminal
       shows nothing, but `--rollback` works from what is on the disk.

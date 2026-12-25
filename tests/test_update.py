@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 YEAR = f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h"
 FEATURE = "--enable-feature=created-timestamp-zero-ingestion"
 STAMP = r"\d{4}-\d\d-\d\d-\d{6}"
+# What Tempo answers when it is asked for a time from which it has a block of this format
+FOREIGN = "vParquet9 is not a valid block version"
 
 
 def dashboards(database: Path) -> list[str]:
@@ -139,9 +141,12 @@ def test_data_is_compared_at_the_same_moment(machine: Machine) -> None:
         ("dash-db", 1, "Grafana lost dashboards: 2 before, 1 after"),
         ("0 days ago", 880, "Tempo lost data: 900 spans in the 24 h up to 2"),
         ("300 days ago", 0, "Tempo lost data: 1200 spans in the 24 h up to 2"),
+        ("300 days ago", FOREIGN, f" before, and now it answers: {FOREIGN}\n"),
     ],
 )
-def test_lost_data_fails_the_update(machine: Machine, what: str, left: float, said: str) -> None:
+def test_lost_data_fails_the_update(
+    machine: Machine, what: str, left: float | str, said: str
+) -> None:
     """Whatever has less than before stops it, with the ways to go on."""
     machine.web.sums_after = {what: left}
     result = machine.update("--yes", "0.44.0")
@@ -206,6 +211,35 @@ def test_days_of_traces_that_may_go(machine: Machine) -> None:
     assert "965 spans in Tempo (was 970)" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("after", "status"),
+    [
+        ({}, 0),
+        ({"5 days ago": 70}, 0),
+        ({"300 days ago": 0}, 1),
+    ],
+)
+def test_traces_that_tempo_cannot_read(
+    machine: Machine, after: dict[str, float | str], status: int
+) -> None:
+    """Those of before do not stop an update, which may help, but the other days still count."""
+    machine.web.sums["5 days ago"] = FOREIGN
+    machine.web.sums_after = after
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == status, result.stderr
+    assert "2100 spans in Tempo (364d)" in result.stdout
+    assert "Tempo answers with an error about 1 of these days" in result.stdout
+
+
+@pytest.mark.parametrize("answer", [SILENCE, (200, "<title>Log in</title>")])
+def test_no_count_from_tempo(machine: Machine, answer: Page) -> None:
+    """One that never answers is given up on after the first of the days, not after each."""
+    machine.web.pages[f"{PROXY}/tempo/api/metrics/query"] = answer
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 1
+    assert "nothing changed" in result.stderr
+
+
 def test_unknown_retention(machine: Machine) -> None:
     """Without it, nobody knows which days have to stay, so none is compared."""
     machine.configure()
@@ -238,6 +272,7 @@ def test_missing_feature_fails_the_update(machine: Machine) -> None:
     [
         ("/v1/logs", "the collector is not answering on 127.0.0.1:"),
         ("/api/health", "/api/health not ready after 3 minutes"),
+        (f"{PROXY}/tempo/api/metrics/query", " before, and now it answers: curl: (28) "),
     ],
 )
 def test_silent_service_fails_the_update(machine: Machine, path: str, said: str) -> None:
@@ -401,11 +436,11 @@ def test_rollback_of_a_stack_that_is_down(updated: Machine) -> None:
 
 def test_rollback_with_half_a_baseline(updated: Machine) -> None:
     """What broke in the new release must not stop the way back; what still answers counts."""
-    updated.web.refused = {f"{PROXY}/loki": 502}
+    updated.web.refused = {f"{PROXY}/loki": 502, f"{PROXY}/tempo/api": 502}
     result = updated.update("--rollback", "--yes")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "12 sessions in Prometheus (was 12)" in result.stdout
-    assert "Loki today $3.21 (was $?)" in result.stdout
+    assert "Loki today $3.21 (was $?), 2170 spans in Tempo (was ?)" in result.stdout
     assert_back(updated)
 
 
