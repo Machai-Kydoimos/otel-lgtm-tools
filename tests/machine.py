@@ -36,8 +36,14 @@ STANDINS = ROOT / "tests" / "standins"
 UPDATE = ROOT / "bin" / "otel-lgtm-update"
 IMAGE = "docker.io/grafana/otel-lgtm"
 RETENTION = "-backend-worker.compaction.block-retention"
+# What the container file sets to keep metrics and traces for a year, and to let one query to Loki,
+# which deletes nothing, cover as much
+METRICS = "Environment=PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.time=1y"
+LOGS = "Environment=LOKI_EXTRA_ARGS=-store.max-query-length=8784h"
+TRACES = f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h"
 # Where Grafana passes a query on to one of its datasources
 PROXY = "/api/datasources/proxy/uid"
+RUNTIME = f"{PROXY}/prometheus/api/v1/status/runtimeinfo"
 
 # The components of a release, unless a test names others
 COMPONENTS = {
@@ -57,6 +63,20 @@ backend_worker:
     compaction:
         block_retention: 8760h0m0s
 """
+
+LOKI_CONFIG = """\
+compactor:
+  retention_enabled: false
+limits_config:
+  retention_period: 0s
+table_manager:
+  retention_period: 168h
+"""
+
+
+def keeps(time: str) -> str:
+    """Return what Prometheus answers about itself when it keeps metrics for this time."""
+    return json.dumps({"data": {"storageRetention": time}})
 
 
 def command(
@@ -121,6 +141,8 @@ class FakeWeb:
                 200,
                 json.dumps({"data": {"enable-feature": features}}),
             ),
+            RUNTIME: (200, keeps("1y")),
+            f"{PROXY}/loki/config": (200, LOKI_CONFIG),
             f"{PROXY}/tempo/ready": (200, "ready"),
             f"{PROXY}/tempo/status/config": (200, TEMPO_CONFIG),
         }
@@ -196,9 +218,10 @@ class Machine:
     What the stand-ins read and write, in the folder `fake`:
 
     images/NAME        an image, "/" written as "%": the release it holds
-    releases/RELEASE/  what the image of a release holds, and `tempo`: how its Tempo exits when
-                       it is tried, and what it says then. `digest` is the image's own, `signed`
-                       the one that upstream signed; or `signature-error` has what is wrong
+    releases/RELEASE/  what the image of a release holds. `prometheus`, `loki` and `tempo` have
+                       how that program exits when it is tried, and what it says then. `digest`
+                       is the image's own, `signed` the one that upstream signed; or
+                       `signature-error` has what is wrong
     volumes/NAME/      a volume's data
     units/NAME         a stack's service: its container file, then its container's name
     containers/NAME    a running container: its release
@@ -224,7 +247,7 @@ class Machine:
         web.restarted = self.fake / "restarted"
         self.publish("0.43.0")
         self.publish("0.44.0", grafana="13.4.0", tempo="3.1.2")
-        self.stack(self.quadlet, f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h")
+        self.stack(self.quadlet, METRICS, LOGS, TRACES)
 
     def publish(self, release: str, **components: str) -> Path:
         """Publish an otel-lgtm release, and return the folder with what its image holds."""
@@ -243,12 +266,16 @@ class Machine:
                 for name, value in {"LGTM_VERSION": f"v{release}", **versions}.items()
             ),
             "Dockerfile": "".join(f"ARG {name}={value}\n" for name, value in versions.items()),
-            "run-prometheus.sh": 'read -ra extra_args <<<"${PROMETHEUS_EXTRA_ARGS}"\n',
-            "run-tempo.sh": 'read -ra extra_args <<<"${TEMPO_EXTRA_ARGS}"\n',
+            **{
+                f"run-{part}.sh": f'read -ra extra_args <<<"${{{part.upper()}_EXTRA_ARGS}}"\n'
+                for part in ("prometheus", "loki", "tempo")
+            },
             "grafana-datasources.yaml": "".join(
                 f"  - name: {uid.title()}\n    uid: {uid}\n"
                 for uid in ("prometheus", "loki", "tempo", "pyroscope")
             ),
+            "prometheus": f"0 {keeps('1y')}\n",
+            "loki": '0 level=info msg="config is valid"\n',
             "tempo": "0 tempo, version 3\n",
         }
         source = f"/raw.githubusercontent.com/grafana/docker-otel-lgtm/v{release}/docker"

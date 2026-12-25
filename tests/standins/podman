@@ -64,8 +64,16 @@ run) # run … --entrypoint PROGRAM IMAGE ARGUMENT…
 	case $2 in
 	cat) cat "$release/${4##*/}" ;;
 	sh) cat "$release/grafana-datasources.yaml" ;;
-	*/tempo)
-		read -r status said <"$release/tempo"
+	bash | */run-*.sh) # a try of one of the programs, with a flag that makes it end
+		[[ ${all[*]} == *" --network none "* ]] || refuse "${all[@]}"
+		case "${all[*]}" in
+		*" PROMETHEUS_EXTRA_ARGS="*" --entrypoint bash "*"./run-prometheus.sh "*) part=prometheus ;;
+		*" LOKI_EXTRA_ARGS="*" -verify-config --entrypoint /otel-lgtm/run-loki.sh "*) part=loki ;;
+		*" TEMPO_EXTRA_ARGS="*" -version --entrypoint /otel-lgtm/run-tempo.sh "*) part=tempo ;;
+		*) refuse "${all[@]}" ;;
+		esac
+		read -r status said <"$release/$part"
+		if [ "$part" != prometheus ] || [ "$status" != 0 ]; then echo "Running $part logging=true"; fi
 		echo "$said"
 		exit "$status"
 		;;

@@ -14,14 +14,25 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from machine import IMAGE, PROXY, RETENTION, SILENCE, TEMPO_CONFIG, UPDATE, command
+from machine import (
+    IMAGE,
+    LOKI_CONFIG,
+    PROXY,
+    RETENTION,
+    RUNTIME,
+    SILENCE,
+    TEMPO_CONFIG,
+    TRACES,
+    UPDATE,
+    command,
+    keeps,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from machine import Machine, Page
 
-YEAR = f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h"
 FEATURE = "--enable-feature=created-timestamp-zero-ingestion"
 STAMP = r"\d{4}-\d\d-\d\d-\d{6}"
 # What Tempo answers when it is asked for a time from which it has a block of this format
@@ -201,7 +212,7 @@ def test_day_with_lost_traces_is_named(machine: Machine) -> None:
 
 def test_days_of_traces_that_may_go(machine: Machine) -> None:
     """No loss: what the new settings no longer keep, the oldest day that they do, a few spans."""
-    machine.configure(YEAR.replace("8760h", "336h"))
+    machine.configure(TRACES.replace("8760h", "336h"))
     config = TEMPO_CONFIG.replace("8760h0m0s", "336h0m0s")
     machine.web.pages_after = {f"{PROXY}/tempo/status/config": (200, config)}
     machine.web.sums["13 days ago"] = 50
@@ -250,13 +261,77 @@ def test_unknown_retention(machine: Machine) -> None:
     assert "? spans in Tempo (was ?)" in result.stdout
 
 
-def test_short_retention_fails_the_update(machine: Machine) -> None:
-    """A Tempo that would delete traces early stops it; the scheduler's look-alike does not."""
-    config = TEMPO_CONFIG.replace("8760h0m0s", "336h0m0s")
-    machine.web.pages[f"{PROXY}/tempo/status/config"] = (200, config)
+@pytest.mark.parametrize(
+    ("path", "answer", "said"),
+    [
+        (
+            f"{PROXY}/tempo/status/config",
+            TEMPO_CONFIG.replace("8760h0m0s", "336h0m0s"),
+            "Tempo keeps traces for 336h0m0s, not for the 8760h that the Quadlet sets",
+        ),
+        (
+            RUNTIME,
+            keeps("15d"),
+            "Prometheus lost data: it keeps metrics for 15d, not for the 1y that the Quadlet sets",
+        ),
+    ],
+)
+def test_short_retention_fails_the_update(
+    machine: Machine, path: str, answer: str, said: str
+) -> None:
+    """One that deletes data early stops it; the look-alike of Tempo's scheduler does not."""
+    machine.web.pages_after = {path: (200, answer)}
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 1
-    assert "Tempo keeps traces for 336h0m0s, not the 8760h" in result.stderr
+    assert said in result.stderr
+    assert f"{UPDATE} --rollback" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("before", "setting", "after", "days"),
+    [
+        ("1y", "time=1y", "1y", 364),
+        ("15d", "time=1y", "1y", 14),  # as when the setting is new
+        ("1y", "time 90d", "90d", 89),
+        ("2w or 10GiB", "size=10GB --storage.tsdb.retention.time=336h", "2w or 10GiB", 13),
+        ("2w or 10GiB", "time=1y", "1y", 13),
+        ("10GiB", "time=1y", "1y", 364),
+        ("10GiB", "size=10GB", "10GiB", 14),
+    ],
+)
+def test_sessions_count_as_far_back_as_metrics_are_kept(
+    machine: Machine, before: str, setting: str, after: str, days: int
+) -> None:
+    """By the shorter of the old and the new time, without the oldest day, which may go."""
+    machine.configure(f'Environment="PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.{setting}"')
+    machine.web.pages[RUNTIME] = (200, keeps(before))
+    machine.web.pages_after = {RUNTIME: (200, keeps(after))}
+    (machine.fake / "releases/0.44.0/prometheus").write_text(f"0 {keeps(after)}\n")
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert f"baseline: 12 sessions in Prometheus ({days}d)" in result.stdout
+    assert f"kept so far: metrics for {before}, logs for good" in result.stdout
+    assert f"Prometheus keeps metrics for {after}\n" in result.stdout
+    asked = " ".join(url for url in machine.web.asked if "session_id" in url)
+    assert re.findall(r"\[(\w+)\]", asked) == [f"{days}d"] * 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ((200, LOKI_CONFIG.replace("0s", "744h")), "good"),  # since nothing goes by that
+        ((200, LOKI_CONFIG.replace("false", "true")), "good"),  # as 0s means
+        ((200, LOKI_CONFIG.replace("false", "true").replace("0s", "744h")), "744h"),
+        ((404, ""), "?"),
+    ],
+)
+def test_time_for_which_logs_are_kept(machine: Machine, answer: Page, said: str) -> None:
+    """It says so before and after, and goes on without: the container file has no such setting."""
+    machine.web.pages[f"{PROXY}/loki/config"] = answer
+    result = machine.update("--yes", "0.44.0")
+    assert result.returncode == 0, result.stderr
+    assert f"kept so far: metrics for 1y, logs for {said}, traces for 8760h0m0s\n" in result.stdout
+    assert f"Loki keeps logs for {said}\n" in result.stdout
 
 
 def test_missing_feature_fails_the_update(machine: Machine) -> None:
@@ -471,6 +546,7 @@ def test_rollback_with_the_tag_only(updated: Machine) -> None:
         ("cut *.tar.gz", "cannot read Grafana's data in"),
         ("cut *.grafana.db", "grafana.db is damaged"),
         ("replace tempo", "the Tempo of 0.43.0 refuses TEMPO_EXTRA_ARGS"),
+        ("replace prometheus", "the Prometheus of 0.43.0 refuses PROMETHEUS_EXTRA_ARGS"),
     ],
 )
 def test_no_way_back(updated: Machine, damage: str, said: str) -> None:
@@ -562,6 +638,10 @@ def test_dry_run_changes_nothing(machine: Machine, *, pulled: bool) -> None:
     source = "the image" if pulled else "the v0.44.0 source on GitHub"
     assert f"loki prometheus pyroscope tempo (read from {source})" in result.stdout
     assert "signed by upstream's release workflow" in result.stdout
+    for part in ("Prometheus", "Loki", "Tempo"):
+        tried = f"   its {part} accepts it"
+        untried = f"   [dry-run] the update also tries it on its {part}\n"
+        assert (tried if pulled else untried) in result.stdout
     assert machine.files() == before
     changing = ("podman pull", "podman tag", "podman rmi", "systemctl")
     assert not [call for call in machine.lines("calls") if call.startswith(changing)]
@@ -611,7 +691,8 @@ def test_missing_program(machine: Machine, program: str) -> None:
     "refused",
     [
         "/api/search",
-        *(f"{PROXY}/{part}" for part in ("prometheus", "loki", "tempo/api", "tempo/status")),
+        *(f"{PROXY}/{part}" for part in ("prometheus/api/v1/query", "prometheus/api/v1/status")),
+        *(f"{PROXY}/{part}" for part in ("loki", "tempo/api", "tempo/status")),
     ],
 )
 def test_data_that_it_cannot_read(machine: Machine, refused: str) -> None:
@@ -706,14 +787,18 @@ def test_failed_pull(machine: Machine) -> None:
     ("file", "text", "said"),
     [
         ("run-tempo.sh", "exec ./tempo\n", "0.44.0 ignores TEMPO_EXTRA_ARGS"),
+        ("run-loki.sh", "exec ./loki\n", "0.44.0 ignores LOKI_EXTRA_ARGS"),
         ("run-prometheus.sh", "exec ./prometheus\n", "0.44.0 ignores PROMETHEUS_EXTRA_ARGS"),
-        ("tempo", "2 flag provided but not defined\n", "the Tempo of 0.44.0 refuses TEMPO_EXTRA"),
+        ("tempo", "2 flag not defined\n", "Tempo of 0.44.0 refuses TEMPO_EXTRA_ARGS: flag not"),
+        ("loki", "1 invalid\n", "Loki of 0.44.0 refuses LOKI_EXTRA_ARGS: invalid"),
+        ("prometheus", "1 unknown\n", "Prometheus of 0.44.0 refuses PROMETHEUS_EXTRA_ARGS: unkno"),
+        ("prometheus", f"0 {keeps('15d')}\n", "would keep metrics for 15d, not for the 1y that"),
+        ("prometheus", '0 {"data": {}}\n', "would keep metrics for ?, not for the 1y that"),
         ("grafana-datasources.yaml", "    uid: loki\n", "no Grafana datasource uid 'prometheus'"),
     ],
 )
 def test_unfit_image(machine: Machine, file: str, text: str, said: str) -> None:
     """An image that no longer honors what the container file relies on stops the update."""
-    machine.configure(YEAR, f"Environment=PROMETHEUS_EXTRA_ARGS={FEATURE}")
     (machine.fake / "releases/0.44.0" / file).write_text(text)
     before = machine.quadlet.read_text()
     result = machine.update("--yes", "0.44.0")
@@ -724,12 +809,13 @@ def test_unfit_image(machine: Machine, file: str, text: str, said: str) -> None:
     assert machine.running() == "0.43.0"
 
 
-def test_untried_tempo_flags_are_said(machine: Machine) -> None:
-    """A Tempo that fails for another reason says nothing about its flags: the update goes on."""
-    (machine.fake / "releases/0.44.0/tempo").write_text("125 no space left on device\n")
+@pytest.mark.parametrize("part", ["prometheus", "loki", "tempo"])
+def test_untried_flags_are_said(machine: Machine, part: str) -> None:
+    """When podman cannot run a program, that says nothing about its flags: the update goes on."""
+    (machine.fake / "releases/0.44.0" / part).write_text("125 no space left on device\n")
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 0, result.stderr
-    assert "could not try it on its Tempo (exit 125: no space left" in result.stdout
+    assert f"could not try it on its {part.title()} (exit 125: no space left" in result.stdout
 
 
 # ── What it reads from the container file ─────────────────────────────────────
@@ -740,22 +826,22 @@ def test_settings_of_a_drop_in_count(machine: Machine) -> None:
     machine.configure()
     drop_in = machine.quadlet.with_name("otel-lgtm.container.d") / "retention.conf"
     drop_in.parent.mkdir()
-    drop_in.write_text(f"[Container]\n{YEAR}\n")
+    drop_in.write_text(f"[Container]\n{TRACES}\n")
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 0, result.stderr
     assert f"still passed to Tempo ({RETENTION}=8760h)" in result.stdout
 
 
 def test_quoted_settings_count(machine: Machine) -> None:
-    """Several variables on one line, with spaces in their values, reach Tempo as flags."""
-    machine.configure(
-        f'Environment="PROMETHEUS_EXTRA_ARGS={FEATURE} --storage.tsdb.retention.time=90d"'
-        f' "TEMPO_EXTRA_ARGS={RETENTION}=8760h -log.level=warn"'
-    )
+    """Several variables on one line, with spaces in their values, reach the programs whole."""
+    metrics = f"PROMETHEUS_EXTRA_ARGS={FEATURE} --storage.tsdb.retention.time=1y"
+    traces = f"TEMPO_EXTRA_ARGS={RETENTION}=8760h -log.level=warn"
+    machine.configure(f'Environment="{metrics}" "{traces}"')
     result = machine.update("--yes", "0.44.0")
     assert result.returncode == 0, result.stderr
-    flags = f"{IMAGE}:0.44.0 {RETENTION}=8760h -log.level=warn -version"
-    assert [call for call in machine.lines("calls") if call.endswith(flags)]
+    calls = "\n".join(machine.lines("calls"))
+    assert f" --env {metrics} --entrypoint bash {IMAGE}:0.44.0 -c " in calls
+    assert f" --env {traces} -version --entrypoint /otel-lgtm/run-tempo.sh {IMAGE}:0.44.0" in calls
 
 
 def test_no_settings_need_no_checks(machine: Machine) -> None:

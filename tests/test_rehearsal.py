@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from machine import IMAGE, PROXY, RETENTION, ROOT, UPDATE, command
+from machine import IMAGE, LOGS, PROXY, ROOT, TRACES, UPDATE, command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -44,7 +44,9 @@ GUARDS = ROOT / "tests" / "guards"
 OK = 200
 BEFORE, AFTER = "Made before the update", "Made after the update"
 NAMES = ("one", "two", "three")  # the sessions'
+FEATURE = "--enable-feature=created-timestamp-zero-ingestion"
 HOUR, DAY = 3600, 86400
+ENDED = {"yesterday": DAY, "long ago": 300 * DAY}  # sessions that send no more, and their age
 # How old some spans are when they are sent, so that there are days to compare
 AGES = (2 * HOUR, DAY + 2 * HOUR, 5 * DAY, 300 * DAY)
 
@@ -164,7 +166,8 @@ class Stack:
     def __init__(self, name: str, folder: Path) -> None:
         """Choose names, ports and releases, and take away what an earlier run left."""
         tags = command("podman", "images", "--format", "{{.Tag}}", IMAGE).stdout.split()
-        releases = [tag for tag in tags if re.fullmatch(r"\d+\.\d+\.\d+", tag)]
+        # An image with a second name is listed twice
+        releases = [tag for tag in set(tags) if re.fullmatch(r"\d+\.\d+\.\d+", tag)]
         releases.sort(key=lambda tag: [int(part) for part in tag.split(".")])
         if len(releases) < 2:  # noqa: PLR2004
             pytest.fail(f"this needs two releases: podman pull {IMAGE}:… (here: {releases})")
@@ -199,9 +202,9 @@ class Stack:
         self.old_moments: list[float] = []
         self.remove()
 
-    def configure(self) -> None:
-        """Write the container file, a drop-in with Tempo's retention, and its configuration."""
-        image = f"{IMAGE}:{self.old}"
+    def configure(self, release: str, *settings: str) -> None:
+        """Write the container file for a release, Tempo's configuration, and a drop-in."""
+        image = f"{IMAGE}:{release}"
         name = "tempo-config.yaml"
         shipped = command("podman", "run", "--rm", "--entrypoint=cat", image, f"/otel-lgtm/{name}")
         assert shipped.returncode == 0, shipped.stderr
@@ -221,17 +224,18 @@ PublishPort={self.grafana}:3000
 PublishPort={self.otlp}:4318
 Volume={self.folder / name}:/otel-lgtm/{name}:ro,Z
 Volume={self.volume}:/data
-Environment=PROMETHEUS_EXTRA_ARGS=--enable-feature=created-timestamp-zero-ingestion
+Environment="PROMETHEUS_EXTRA_ARGS={FEATURE} --storage.tsdb.retention.time=1y"
+{LOGS}
 
 [Service]
 Restart=on-failure
 """)
-        given = f"TEMPO_EXTRA_ARGS={RETENTION}=8760h"
-        (extra / "tempo.conf").write_text(f"[Container]\nEnvironment={given}\n")
+        (extra / "extra.conf").write_text("\n".join(["[Container]", TRACES, *settings, ""]))
 
     def start(self) -> None:
         """Start the stack, have the sessions send to it, and wait until all of that is there."""
-        self.configure()
+        self.configure(self.old)
+        self.add_ended_sessions()
         self.must("systemctl", "--user", "daemon-reload")
         self.must("systemctl", "--user", "start", self.unit)
         self.wait(f"{PROXY}/tempo/ready")
@@ -241,6 +245,23 @@ Restart=on-failure
         self.sessions.start()
         self.wait_for_telemetry()
         self.add_dashboard(BEFORE)
+
+    def add_ended_sessions(self) -> None:
+        """Have the volume know of sessions of the past, in finished blocks of metrics.
+
+        Prometheus takes samples of that age no other way. It counts its retention back from the
+        newest of these blocks, so without a recent one it would never delete the old one.
+        """
+        make = "prometheus/promtool tsdb create-blocks-from openmetrics /tmp/one /data/prometheus"
+        lines = ["mkdir -p /data/prometheus"]
+        for name, age in ENDED.items():
+            sample = f'claude_code_cost_usage_USD_total{{session_id="{name}"}} 1'
+            metrics = f"# TYPE claude_code_cost_usage_USD counter\n{sample} {time.time() - age:.0f}"
+            lines += [f"echo '{metrics}\n# EOF' >/tmp/one", make]
+        self.must(
+            *("podman", "run", "--rm", "-v", f"{self.volume}:/data", "--entrypoint", "bash"),
+            *(f"{IMAGE}:{self.old}", "-ec", "\n".join(lines)),
+        )
 
     def remove(self) -> None:
         """Take away all that has this stack's name."""
@@ -343,7 +364,7 @@ Restart=on-failure
 @pytest.fixture
 def stack(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Stack]:
     """Choose a stack that is named after the test, for it to start, and leave nothing of it."""
-    made = Stack(f"otel-lgtm-{request.node.name.replace('_', '-')}", tmp_path)
+    made = Stack(f"otel-lgtm-{request.node.originalname.replace('_', '-')}", tmp_path)
     try:
         yield made
     finally:
@@ -361,7 +382,7 @@ def baseline(result: Result) -> list[float]:
     """
     some = r"([1-9]\d*)"
     found = re.search(
-        rf"baseline: 3 sessions in Prometheus \(14d\), {some} cost samples in its last 3 h, "
+        rf"baseline: 5 sessions in Prometheus \(364d\), {some} cost samples in its last 3 h, "
         rf"[1-9]\d* dashboards, Loki today \$(\d+\.\d+), {some} spans in Tempo \(364d\)",
         result.stdout,
     )
@@ -383,7 +404,9 @@ def test_failed_update_and_rollback(stack: Stack) -> None:
     result = stack.update("--yes", stack.new, GUARD_FORGETFUL=stack.new)
     assert all(baseline(result))
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "Tempo keeps traces for 336h0m0s, not the 8760h that the Quadlet sets" in result.stderr
+    assert (
+        "Tempo keeps traces for 336h0m0s, not for the 8760h that the Quadlet sets" in result.stderr
+    )
     assert stack.running() == stack.new
     stack.add_dashboard(AFTER)
 
@@ -419,6 +442,9 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     assert stack.images() == [f"localhost/{stack.name}:rollback-v{stack.old}"]
     assert command("podman", "image", "exists", f"{IMAGE}:{stack.old}").returncode == 0
     stack.add_dashboard(AFTER)
+    year = {"start": int(time.time()) - 365 * DAY, "end": int(time.time()), "step": "1d"}
+    chart = urlencode({"query": '{service_name="claude-code"} | json', **year})
+    assert ask(stack.grafana, f"{PROXY}/loki/loki/api/v1/query_range?{chart}")[0] == OK
 
     result = stack.update("--rollback", "--dry-run")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -430,3 +456,26 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     assert stack.dashboards() == {BEFORE}
     after = baseline(stack.update("--dry-run", stack.new))
     assert all(now >= then for now, then in zip(after, before, strict=True)), (before, after)
+
+
+@pytest.mark.parametrize(
+    ("setting", "said"),
+    [
+        ("PROMETHEUS_EXTRA_ARGS=--no-such-flag", "unknown long flag '--no-such-flag'"),
+        ("PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.time=1year", 'unknown unit "year"'),
+        ("LOKI_EXTRA_ARGS=-no-such-flag", "flag provided but not defined: -no-such-flag"),
+        ("LOKI_EXTRA_ARGS=-compactor.retention-enabled", "invalid compactor config"),
+        ("TEMPO_EXTRA_ARGS=-no-such-flag", "flag provided but not defined: -no-such-flag"),
+    ],
+)
+def test_setting_that_a_program_refuses(stack: Stack, setting: str, said: str) -> None:
+    """The program says so itself, before anything is changed."""
+    # With the newest release pinned, there is no signature to check, which takes seconds
+    stack.configure(stack.new, f"Environment={setting}")
+    stack.must("podman", "volume", "create", stack.volume)
+    result = stack.update("--dry-run", stack.new)
+    assert result.returncode == 1, result.stdout + result.stderr
+    part, _, _ = setting.partition("_EXTRA_ARGS=")
+    assert f"the {part.title()} of {stack.new} refuses {part}_EXTRA_ARGS: " in result.stderr
+    assert said in result.stderr
+    assert "nothing changed" in result.stderr
