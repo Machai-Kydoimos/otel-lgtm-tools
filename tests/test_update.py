@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import tarfile
 from collections import Counter
 from contextlib import closing
@@ -47,6 +48,14 @@ def dashboards(database: Path) -> list[str]:
 
 
 # ── A whole update ────────────────────────────────────────────────────────────
+
+
+def test_backups_are_for_their_owner_alone(machine: Machine) -> None:
+    """They hold the telemetry, and what podman unshare makes, everyone could read."""
+    assert machine.update("--yes", "0.44.0").returncode == 0
+    made = (machine.backups, *machine.backups.iterdir())
+    modes = [stat.filemode(path.stat().st_mode) for path in made]
+    assert modes == ["drwx------", "-rw-------", "-rw-------"]
 
 
 def test_update_runs_the_new_release(machine: Machine) -> None:

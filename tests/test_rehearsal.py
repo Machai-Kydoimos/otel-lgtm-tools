@@ -464,6 +464,9 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert stack.running() == stack.new
     check_gap(stack, result, began)
+    made = list((stack.folder / "backups").iterdir())
+    assert made
+    assert not any(path.stat().st_mode & 0o077 for path in made), "others can read the backups"
     # Pruning takes a name away, not the image that has others
     assert stack.images() == [f"localhost/{stack.name}:rollback-v{stack.old}"]
     assert command("podman", "image", "exists", f"{IMAGE}:{stack.old}").returncode == 0

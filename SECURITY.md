@@ -24,8 +24,8 @@ Fixes go to `main`. There are no releases yet, so report against the newest comm
   reaches them.
 - **The telemetry is personal.** It names your email address, your account and your sessions, and
   holds prompts, commands and file contents if you have Claude Code send those.
-- **So are the backups.** They hold all of that, unencrypted. They are ordinary files in your home
-  folder, and other users can read them if that folder lets them in.
+- **So are the backups.** They hold all of that, unencrypted. `otel-lgtm-update` makes them readable
+  for you alone.
 - **Four of its programs report to Grafana Labs.** Grafana, Loki, Tempo and Pyroscope send anonymous
   usage reports by default, and Grafana looks for updates.
 

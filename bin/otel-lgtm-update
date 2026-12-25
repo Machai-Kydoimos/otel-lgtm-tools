@@ -747,10 +747,11 @@ if [ "$dry" = 1 ]; then
 	echo "   [dry-run] podman unshare tar -C $mnt --exclude=grafana/plugins -czf $backup ${dirs[*]}"
 	echo "   [dry-run] podman unshare sqlite3 'file:$db?mode=ro' \".backup '$grafana_db'\""
 else
-	mkdir -p "$BACKUPS"
 	# Neither file gets its name before both are complete: a half backup would count as
-	# one, and push out a good one
+	# one, and push out a good one. They hold the telemetry, so nobody else may read them:
+	# they are made here, because podman unshare sets a umask of its own
 	trap tidy EXIT
+	(umask 077 && mkdir -p "$BACKUPS" && touch "$backup.partial" "$grafana_db.partial")
 	# tar exit 1 means a file changed while it was read, as the WAL segments do. The
 	# one file that has to be consistent, Grafana's database, gets its own snapshot.
 	rc=0

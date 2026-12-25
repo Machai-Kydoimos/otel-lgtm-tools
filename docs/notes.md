@@ -181,6 +181,11 @@ The live stack keeps a year of traces since 2026-12-22, and a year of metrics si
 - It also reads `$XDG_RUNTIME_DIR/containers/systemd`, which is gone after a reboot: a good place
   for test units.
 
+## Podman's umask
+
+- `podman unshare` gives its command a umask of 0022, whatever the caller's is (tested on 5.8.10). So
+  a file that nobody else may read has to be there, with its mode, before the command writes into it.
+
 ## Backups and rollback
 
 - `uv run pytest -m rehearsal` updates throwaway stacks from 0.43.0 to 0.44.0 and goes back, once with

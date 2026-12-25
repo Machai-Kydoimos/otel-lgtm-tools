@@ -84,8 +84,8 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       hands on the status of what failed, and the script stopped: before it said that there is no
       older release to go back to, and after a Ctrl-C in a rollback with another exit status. Fixed
       on 2026-12-25, and CI has a job on Debian 13.
-- [ ] **11. Other users can read the backups**, if your home folder lets them in. The backups hold the
-      telemetry, so nobody but their owner should. Found on 2026-12-25.
+- [x] **11. Other users could read the backups**, if the home folder let them in. Fixed on 2026-12-25:
+      new ones are for their owner alone.
 
 ### The rest
 
