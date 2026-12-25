@@ -18,14 +18,18 @@ and reviewed the rest of that script. What is done since then says so, with its 
 6. **Signatures:** settled on 2026-12-24. A check that fails stops the update; without `cosign` it
    only says so.
 7. **Backups:** settled on 2026-12-24. They include Tempo's traces, now kept for a year instead of 14
-   days, so each will grow. The updater still keeps all of that, three times.
+   days, so each will grow; so will the metrics (question 10). The updater still keeps all of that,
+   three times.
 8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it.
    It gets a link to this repository once that is public.
 9. **Traces at a restart:** settled on 2026-12-25. Each one loses the traces of up to half a minute
    before it, and that stays so: the flag for Tempo that would keep them can keep the stack down after
    a rollback. See "What a restart loses" in docs/notes.md.
-10. **Metrics:** Prometheus keeps 15 days, its default, while Tempo keeps a year and Loki everything.
-    Is that intended? Some of the dashboard's charts cannot go back further.
+10. **Metrics:** settled on 2026-12-25. Prometheus's default of 15 days was not intended: it keeps a
+    year now, as Tempo does. Loki keeps everything anyway, and a chart of it may cover a year.
+11. **The dashboard over a long time:** its charts by the hour add up the one hour before each point.
+    Over a year, Grafana draws a point only every few hours, so the rest of them is left out. Should
+    the dashboard get charts by the day as well?
 
 ## TODO
 
@@ -71,6 +75,10 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       release in everything that quadlet prints, and ignored `OTEL_LGTM_QUADLET`. Fixed on
       2026-12-24: it looks only at the command of this stack's unit.
 - [x] Correct "about 10-15 s" in the header (line 20): it is 6 to 7 s, measured in the rehearsal.
+- [x] **9. Nothing noticed when a new Prometheus or Loki would refuse its settings, or Prometheus
+      ignore for how long to keep metrics.** It deletes older ones as soon as it starts. Since
+      2026-12-25 all three programs are tried with their settings before the stack is touched, and the
+      check of the sessions goes back as far as metrics are kept, not just 14 days.
 
 ### The rest
 

@@ -25,8 +25,8 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 - In that file, a named volume on `/data`, and published ports for 3000 (Grafana) and 4318 (OTLP
   over HTTP). `otel-lgtm-update` reads these, the container's name and the unit's from what quadlet
   makes of the file.
-- Optional: `PROMETHEUS_EXTRA_ARGS` and `TEMPO_EXTRA_ARGS`, in that file or in a drop-in
-  (`otel-lgtm.container.d/*.conf`).
+- Optional: `PROMETHEUS_EXTRA_ARGS`, `LOKI_EXTRA_ARGS` and `TEMPO_EXTRA_ARGS`, in that file or in a
+  drop-in (`otel-lgtm.container.d/*.conf`).
 - Grafana without a login. The image allows that by default, as Admin (source);
   `otel-lgtm-update` reaches Prometheus, Loki and Tempo through its
   `/api/datasources/proxy/uid/<uid>/`, and stops before it changes anything when it cannot.
@@ -36,14 +36,55 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 ## The image
 
 - `run-all.sh` stops the whole container when any component exits, at start-up or later (source).
-  One bad flag for Tempo therefore takes the stack down.
-- `run-tempo.sh` splits `TEMPO_EXTRA_ARGS` at spaces and adds it to Tempo's command line (source).
-  The image's README documents these variables under "Customize backend configuration".
+  One bad flag for Prometheus, Loki or Tempo therefore takes the stack down.
+- `run-tempo.sh` splits `TEMPO_EXTRA_ARGS` at spaces and adds it to Tempo's command line. The others'
+  scripts do the same with theirs (source). The image's README documents these variables under
+  "Customize backend configuration".
 - The image has no `tar`: `podman exec … tar` fails, `podman cp` works.
 - It takes 2.8 GB per release.
 - Upstream signs the digest of the multi-platform index, not that of the image for one platform.
   Podman lists both under `RepoDigests` (tested on 0.44.0). `cosign verify` takes about 3 s, and its
   exit status does not tell a wrong signature from a missing network: both are 1.
+
+## How long data is kept
+
+| Data                 | By default | For a year                                         | Older data goes      |
+| -------------------- | ---------- | -------------------------------------------------- | -------------------- |
+| Metrics (Prometheus) | 15 days    | `--storage.tsdb.retention.time=1y`                 | as soon as it starts |
+| Logs (Loki)          | for good   | nothing to set                                     | never                |
+| Traces (Tempo)       | 14 days    | `-backend-worker.compaction.block-retention=8760h` | within the hour      |
+
+The live stack keeps a year of traces since 2026-12-22, and a year of metrics since 2026-12-25.
+`otel-lgtm-update` says what is in force, before and after the restart.
+
+## Prometheus's retention
+
+- It deletes every block of metrics that ended that long before its newest finished block did, and
+  looks for them right when it starts. With 15 days instead of a year, the older ones were gone after
+  0.2 s (tested on a copy). So `otel-lgtm-update` first starts the new Prometheus without the data,
+  and asks it for how long it would keep them.
+- 3.17.0 calls the flag deprecated, in favor of `storage.tsdb.retention.time` in the configuration
+  file. If both are set, the file wins (tested): should the image's `prometheus.yaml` ever set a
+  shorter time, the flag has no effect. A file of one's own would avoid that, but then miss what
+  upstream changes in theirs.
+- It exits with 1 or 2 on a flag or value that it refuses. `--version` does not notice a wrong value.
+- `/api/v1/status/runtimeinfo` has what is in force, as `1y`, or `1y or 10GiB` with a limit for the
+  size.
+- Older metrics can go back in: in a backup, each folder `prometheus/01…` is a block, and
+  `meta.json` in it has the time that it covers. A running Prometheus finds blocks that are moved
+  into its folder within a minute (tested). They should end before the oldest one there begins. On
+  2026-12-25 the live stack got back what it had deleted since 2026-11-20 that way.
+- With a year, it merges blocks until they cover up to 20 days, instead of 18 hours. A copy with 49
+  blocks had 8 some minutes later, and still gave the same answers (tested).
+
+## Loki's limits
+
+- It deletes nothing: `/config` has `retention_enabled: false` for its compactor.
+- A chart may cover 30 days (`max_query_length`); one over more fails with "the query time range
+  exceeds the limit". `-store.max-query-length=8784h` makes that a year. Each of the dashboard's
+  charts then took 0.6 s at most, over a year in which half had logs (tested on a copy).
+- `-verify-config` tries flags without starting anything. It exits with 2 on one that it refuses, and
+  with 1 when the configuration as a whole is wrong.
 
 ## Tempo's retention
 
@@ -62,8 +103,8 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
   and 8760h marked none of 2,756 blocks up to 364 days old.
 - Tempo rewrites its block index every 5 s. With a year of blocks that cost 2.4% of one core and 4.7
   GB of writes a day.
-- The live stack has had `8760h` since 2026-12-22, in the drop-in `tempo-retention.conf`. 0.43.0
-  accepts it too, so a rollback to that release works (tested).
+- On the live stack it is set in the drop-in `tempo-retention.conf`. 0.43.0 accepts it too, so a
+  rollback to that release works (tested).
 
 ## Counting traces
 
@@ -117,7 +158,11 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 ## Backups and rollback
 
 - `uv run pytest -m rehearsal` updates throwaway stacks from 0.43.0 to 0.44.0 and goes back, once with
-  `--rollback` and once with the commands that its dry run prints. On 2026-12-24 data, dashboards and
+  `--rollback` and once with the commands that its dry run prints. On 2026-12-25 data, dashboards and
   retention were all there each time.
+- A made-up release whose `prometheus.yaml` keeps 15 days was refused before anything changed. With
+  that check switched off, a session of 300 days ago was gone after the restart, `otel-lgtm-update`
+  said so, and it was back after `--rollback` and the command that it prints for the backup (tested
+  on 2026-12-25).
 - Grafana's database does not use a write-ahead log (checked in a backup), so putting back the one
   file is safe.
