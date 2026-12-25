@@ -95,6 +95,7 @@ The live stack keeps a year of traces since 2026-12-22, and a year of metrics si
 - Each point of a chart is about all the time until the next one, so nothing is left out: that is an
   hour when it shows a day, and a day when it shows a year. Until 2026-12-25 it was a fixed hour, so
   over a year only one hour in twelve showed.
+- Its tiles are about now, whatever time the charts show.
 - Its bars stand where their time begins, by a negative `offset`. Loki takes `-24h` or milliseconds,
   but not `-1d`, which is how Grafana would write a step of a day (tested).
 - Bars of 3 hours and more count from midnight UTC in the charts from Loki, and from local midnight

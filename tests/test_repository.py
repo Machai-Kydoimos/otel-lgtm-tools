@@ -47,11 +47,18 @@ def test_dashboard_imports_anywhere() -> None:
     assert uids == {"claude-code-usage", "loki", "prometheus", built_in}
 
 
-CHARTS = {
-    panel["title"]: panel
-    for panel in json.loads(DASHBOARD.read_text())["panels"]
-    if panel["type"] == "timeseries"
-}
+PANELS = json.loads(DASHBOARD.read_text())["panels"]
+TILES = {panel["title"]: panel for panel in PANELS if panel["type"] == "stat"}
+CHARTS = {panel["title"]: panel for panel in PANELS if panel["type"] == "timeseries"}
+
+
+@pytest.mark.parametrize("title", TILES)
+def test_tile_is_about_now(title: str) -> None:
+    """Over a range it would show the last point of that, which over a year is up to a day old."""
+    now = {"loki": {"queryType": "instant"}, "prometheus": {"instant": True, "range": False}}
+    tile = TILES[title]
+    for target in tile["targets"]:
+        assert target | now[tile["datasource"]["type"]] == target
 
 
 @pytest.mark.parametrize("title", CHARTS)

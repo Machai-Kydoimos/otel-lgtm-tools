@@ -277,6 +277,8 @@
             "uid": "prometheus"
           },
           "expr": "sum(increase(claude_code_active_time_seconds_total[24h]))",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
