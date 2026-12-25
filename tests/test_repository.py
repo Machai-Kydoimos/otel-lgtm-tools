@@ -62,6 +62,16 @@ def test_tile_is_about_now(title: str) -> None:
         assert target | now[tile["datasource"]["type"]] == target
 
 
+def test_tiles_are_red_only_for_what_is_bad() -> None:
+    """By default Grafana has them red from 80 on: a good share of the cache, or 80 seconds."""
+    colors = {
+        title: [step["color"] for step in tile["fieldConfig"]["defaults"]["thresholds"]["steps"]]
+        for title, tile in TILES.items()
+    }
+    assert colors["Cache read share (24h)"] == ["red", "yellow", "green"]
+    assert colors["Active time (24h)"] == ["green"]
+
+
 @pytest.mark.parametrize("title", CHARTS)
 def test_chart_leaves_no_time_out(title: str) -> None:
     """Each point is about all the time until the next. A fixed hour would skip most of a year."""
