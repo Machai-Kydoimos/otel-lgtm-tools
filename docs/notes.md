@@ -90,12 +90,15 @@ scripts or in Tempo's code, "tested" means tried on a copy or on a throwaway sta
 - The newest traces. Tempo's live store finishes a block every 30 to 35 s, and only then writes it to
   `/data/tempo/blocks`. The rest is in `/var/tempo/live-store`, which is not on the volume: of 912
   spans that were all at least 10 s old, 738 were left after a restart (tested).
-- `-live-store.wal.path=/data/tempo/live-store/traces` in `TEMPO_EXTRA_ARGS` puts that on the volume.
-  Then the newest traces are back as soon as Tempo answers, also after an update from 0.43.0 to
-  0.44.0 and the way back (tested).
-- Even so, what the collector had not passed on yet is lost: it does that every 0.2 s, and the image
-  stops it together with Tempo. In 15 restarts under made-up sessions that kept sending, 12 of 1,438
-  accepted sendings were missing, none of them from more than 0.1 s before the stop.
+- `-live-store.wal.path=/data/tempo/live-store/traces` in `TEMPO_EXTRA_ARGS` puts that on the volume,
+  and then only the last moment before the stop is lost. In 15 restarts under made-up sessions that
+  kept sending, 12 of 1,438 accepted sendings were missing, none of them from more than 0.1 s before
+  it: the collector passes on what it has every 0.2 s, and the image stops it together with Tempo.
+- **But that flag can keep the stack down after a rollback.** Tempo gives up when its live store has
+  a finished block in a format that it does not know, as a newer Tempo may leave one, and the image
+  then stops the whole stack (tested with a made-up format; 0.43.0 and 0.44.0 have the same one).
+  Without the flag Tempo starts, since it does not open its regular blocks for that (tested).
+  A container that was killed, an empty file or garbage in the live store do not stop it (tested).
 
 ## Quadlet
 

@@ -80,6 +80,7 @@ def guarded(call: str, folder: Path) -> Result:
         "curl -s http://127.0.0.1:13000.example.com/",
         "curl -fsS https://hub.docker.com/v2/",
         # What the updater never does
+        "podman unshare rm -rf /x/images",
         "podman run -d image",
         "podman run --rm -v lgtm-data:/data image",
         "podman run --rm --volume=lgtm-data:/data image",

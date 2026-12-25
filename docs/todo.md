@@ -21,8 +21,9 @@ and reviewed the rest of that script. What is done since then says so, with its 
    days, so each will grow. The updater still keeps all of that, three times.
 8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it.
    It gets a link to this repository once that is public.
-9. **Traces at a restart:** should the owner's drop-in get `-live-store.wal.path`, so that a restart
-   no longer loses the newest traces? See "What a restart loses" in docs/notes.md.
+9. **Traces at a restart:** each one loses the traces of up to half a minute before it. A flag for
+   Tempo would keep them, but can keep the stack down after a rollback: see "What a restart loses" in
+   docs/notes.md. Is it all right to leave that as it is?
 10. **Metrics:** Prometheus keeps 15 days, its default, while Tempo keeps a year and Loki everything.
     Is that intended? Some of the dashboard's charts cannot go back further.
 
@@ -37,6 +38,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
       and "the new Tempo accepts it".
 
 ### Problems in the updater, most serious first
+
+"Fixed" means in `bin/`. The copy in `~/.local/bin` has these problems until `tools/install.sh`
+replaces it; `tools/install.sh -n` shows whether it still does.
 
 - [x] **1. Running it again for the pinned release deleted the way back.** That happened after an
       update that failed its checks, or to apply a changed setting: `stale` (line 142) spared only

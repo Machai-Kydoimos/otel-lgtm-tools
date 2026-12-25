@@ -27,10 +27,9 @@ exec) [ "$2" = "$GUARD_STACK" ] || refuse "$@" ;;
 tag) [[ $3 == "localhost/$GUARD_STACK:"* ]] || refuse "$@" ;;
 rmi) [[ $2 == "localhost/$GUARD_STACK:"* ]] || refuse "$@" ;;
 volume) [ "$2 $3" = "inspect $GUARD_STACK-data" ] || refuse "$@" ;;
-unshare)
-	while read -r volume; do
-		[ "$volume" = "$GUARD_STACK-data" ] || refuse "$@"
-	done < <(grep -oP '/volumes/\K[^/]*' <<<"$*")
+unshare) # the updater needs it for the volume alone, so no other may be named, nor none
+	volumes=$(grep -oP '/volumes/\K[^/]*' <<<"$*" | sort -u) || true
+	[ "$volumes" = "$GUARD_STACK-data" ] || refuse "$@"
 	;;
 *) refuse "$@" ;;
 esac

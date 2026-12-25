@@ -47,8 +47,6 @@ NAMES = ("one", "two", "three")  # the sessions'
 HOUR, DAY = 3600, 86400
 # How old some spans are when they are sent, so that there are days to compare
 AGES = (2 * HOUR, DAY + 2 * HOUR, 5 * DAY, 300 * DAY)
-# Has Tempo keep its newest spans on the volume, which the image does not
-ON_VOLUME = "-live-store.wal.path=/data/tempo/live-store/traces"
 
 
 def ask(address: str, path: str, body: object = None) -> tuple[int, str]:
@@ -201,8 +199,8 @@ class Stack:
         self.old_moments: list[float] = []
         self.remove()
 
-    def configure(self, *flags: str) -> None:
-        """Write the container file, a drop-in with Tempo's flags, and Tempo's configuration."""
+    def configure(self) -> None:
+        """Write the container file, a drop-in with Tempo's retention, and its configuration."""
         image = f"{IMAGE}:{self.old}"
         name = "tempo-config.yaml"
         shipped = command("podman", "run", "--rm", "--entrypoint=cat", image, f"/otel-lgtm/{name}")
@@ -228,12 +226,12 @@ Environment=PROMETHEUS_EXTRA_ARGS=--enable-feature=created-timestamp-zero-ingest
 [Service]
 Restart=on-failure
 """)
-        given = " ".join((f"{RETENTION}=8760h", *flags))
-        (extra / "tempo.conf").write_text(f'[Container]\nEnvironment="TEMPO_EXTRA_ARGS={given}"\n')
+        given = f"TEMPO_EXTRA_ARGS={RETENTION}=8760h"
+        (extra / "tempo.conf").write_text(f"[Container]\nEnvironment={given}\n")
 
-    def start(self, *flags: str) -> None:
+    def start(self) -> None:
         """Start the stack, have the sessions send to it, and wait until all of that is there."""
-        self.configure(*flags)
+        self.configure()
         self.must("systemctl", "--user", "daemon-reload")
         self.must("systemctl", "--user", "start", self.unit)
         self.wait(f"{PROXY}/tempo/ready")
@@ -242,11 +240,6 @@ Restart=on-failure
         assert ask(self.otlp, "/v1/traces", traces(self.old_moments * 50))[0] == OK
         self.sessions.start()
         self.wait_for_telemetry()
-        # Tempo counts the old ones once it has written them to the volume, half a minute later
-        patience = time.monotonic() + 90
-        while self.old_spans() != [50] * len(AGES):
-            assert time.monotonic() < patience, f"old spans: {self.old_spans()}"
-            time.sleep(1)
         self.add_dashboard(BEFORE)
 
     def remove(self) -> None:
@@ -303,7 +296,7 @@ Restart=on-failure
             time.sleep(0.5)
 
     def wait_for_telemetry(self) -> None:
-        """Wait until each part of the stack has something of what the sessions sent."""
+        """Wait until each part of the stack has what was sent, and Tempo all of the old spans."""
         query = urlencode({"query": "claude_code_cost_usage_USD_total"})
         self.wait(f"{PROXY}/prometheus/api/v1/query?{query}", "data", "result")
         events = '{service_name="claude-code"} | event_name="api_request"'
@@ -311,6 +304,12 @@ Restart=on-failure
         self.wait(f"{PROXY}/loki/loki/api/v1/query?{query}", "data", "result")
         query = urlencode({"q": '{resource.service.name="claude-code"}'})
         self.wait(f"{PROXY}/tempo/api/search?{query}", "traces")
+        # It counts those once they are on the volume, half a minute after they came, and after a
+        # restart once it has found them there
+        patience = time.monotonic() + 90
+        while self.old_spans() != [50] * len(AGES):
+            assert time.monotonic() < patience, f"old spans: {self.old_spans()}"
+            time.sleep(1)
 
     def spans(self, start: float, end: float) -> int:
         """Count the spans between two moments."""
@@ -406,11 +405,8 @@ def test_failed_update_and_rollback(stack: Stack) -> None:
 
 
 def test_update_and_rollback_by_hand(stack: Stack) -> None:
-    """An update that passes, then the way back by the commands that a dry run prints.
-
-    Tempo has its newest spans on the volume here, so those of the last half a minute stay too.
-    """
-    stack.start(ON_VOLUME)
+    """An update that passes, then the way back by the commands that a dry run prints."""
+    stack.start()
     older = f"localhost/{stack.name}:rollback-v0.1.0"
     stack.must("podman", "tag", f"{IMAGE}:{stack.old}", older)
     began = time.time()
@@ -427,7 +423,6 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     result = stack.update("--rollback", "--dry-run")
     assert result.returncode == 0, result.stdout + result.stderr
     _, _, commands = result.stdout.partition(" by hand\n")
-    began = time.time()
     result = stack.run("bash", "-ec", commands)
     assert result.returncode == 0, result.stdout + result.stderr
     stack.wait_for_telemetry()
@@ -435,9 +430,3 @@ def test_update_and_rollback_by_hand(stack: Stack) -> None:
     assert stack.dashboards() == {BEFORE}
     after = baseline(stack.update("--dry-run", stack.new))
     assert all(now >= then for now, then in zip(after, before, strict=True)), (before, after)
-    # What the collector accepted before the last restart is still there after both, but for what
-    # it had not passed on when it was stopped. It does that every 0.2 s, so 3 sendings at most
-    sent = len(NAMES) * sum(at < int(began) for at in stack.sessions.accepted)
-    kept = stack.spans(stack.sessions.began, began)
-    stack.note(f"{sent} spans were accepted before the rollback, and {kept} are there\n")
-    assert kept >= sent - 2 * 3 * len(NAMES)

@@ -28,8 +28,8 @@
 #      an SQLite snapshot, which is the copy a rollback restores
 #   4. tags the running image for rollback and re-pins the Quadlet (file backed up)
 #   5. reloads and restarts: 6 to 7 s with no OTLP receiver. As with any restart of
-#      this image, the traces of up to half a minute before it are lost too, unless
-#      TEMPO_EXTRA_ARGS puts -live-store.wal.path into /data
+#      this image, the traces of up to half a minute before it are lost too, since
+#      Tempo has not written those to the volume yet
 #   6. verifies release, Prometheus features, Tempo's retention, data (Tempo's day by
 #      day, as far back as it keeps traces, but for the oldest day and the last hour)
 #      and dashboards, then refreshes the update notice so the status line stops
