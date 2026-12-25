@@ -1,0 +1,8 @@
+# Runs the update check once. It belongs in ~/.config/systemd/user/, with the timer beside it.
+
+[Unit]
+Description=Look for a newer grafana/otel-lgtm, and for security fixes in what it bundles
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/otel-lgtm-update-check

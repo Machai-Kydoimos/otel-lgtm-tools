@@ -1,0 +1,37 @@
+# grafana/otel-lgtm as a service of your own systemd, for the telemetry of Claude Code: a
+# collector for OpenTelemetry, Prometheus, Loki, Tempo and Grafana, in one container.
+# It belongs in ~/.config/containers/systemd/, and the README says what to do with it.
+
+[Unit]
+Description=Telemetry of Claude Code (grafana/otel-lgtm)
+
+[Container]
+ContainerName=otel-lgtm
+# One release, not "latest": otel-lgtm-update changes this line, and its rollback changes it back
+Image=docker.io/grafana/otel-lgtm:0.44.0
+
+# For this machine only, since Grafana lets everyone in as an admin, without a login
+PublishPort=127.0.0.1:3000:3000
+PublishPort=127.0.0.1:4317:4317
+PublishPort=127.0.0.1:4318:4318
+
+# All that it stores: metrics, logs, traces and dashboards
+Volume=lgtm-data:/data
+
+# Metrics: a year of them, where the default is 15 days. Prometheus deletes what is older as soon
+# as it starts. The feature has every counter begin at zero, or short sessions count too little
+Environment="PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.time=1y --enable-feature=created-timestamp-zero-ingestion"
+# Traces: a year of them, where the default is 14 days
+Environment=TEMPO_EXTRA_ARGS=-backend-worker.compaction.block-retention=8760h
+# Logs stay for good. One query for them may cover a year, where the default is 30 days, and
+# Grafana sends it as one, not as a query for each day
+Environment=LOKI_EXTRA_ARGS=-store.max-query-length=8784h
+Environment=GF_FEATURE_TOGGLES_lokiQuerySplitting=false
+
+[Service]
+Restart=on-failure
+# The first start may have to download the image
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

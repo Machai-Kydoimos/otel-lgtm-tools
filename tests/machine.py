@@ -36,12 +36,14 @@ STANDINS = ROOT / "tests" / "standins"
 UPDATE = ROOT / "bin" / "otel-lgtm-update"
 DASHBOARD = ROOT / "dashboards" / "claude-code-usage.json"
 IMAGE = "docker.io/grafana/otel-lgtm"
+EXAMPLES = ROOT / "examples"
+# The settings of the example's container file, which every stack of the tests has too
+METRICS, TRACES, LOGS, CHARTS = (
+    line
+    for line in (EXAMPLES / "otel-lgtm.container").read_text().splitlines()
+    if line.startswith("Environment=")
+)
 RETENTION = "-backend-worker.compaction.block-retention"
-# What the container file sets to keep metrics and traces for a year, and to let one query to Loki,
-# which deletes nothing, cover as much
-METRICS = "Environment=PROMETHEUS_EXTRA_ARGS=--storage.tsdb.retention.time=1y"
-LOGS = "Environment=LOKI_EXTRA_ARGS=-store.max-query-length=8784h"
-TRACES = f"Environment=TEMPO_EXTRA_ARGS={RETENTION}=8760h"
 # Where Grafana passes a query on to one of its datasources
 PROXY = "/api/datasources/proxy/uid"
 RUNTIME = f"{PROXY}/prometheus/api/v1/status/runtimeinfo"
@@ -248,7 +250,7 @@ class Machine:
         web.restarted = self.fake / "restarted"
         self.publish("0.43.0")
         self.publish("0.44.0", grafana="13.4.0", tempo="3.1.2")
-        self.stack(self.quadlet, METRICS, LOGS, TRACES)
+        self.stack(self.quadlet, METRICS, TRACES, LOGS, CHARTS)
 
     def publish(self, release: str, **components: str) -> Path:
         """Publish an otel-lgtm release, and return the folder with what its image holds."""

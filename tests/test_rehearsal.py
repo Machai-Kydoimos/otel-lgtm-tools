@@ -31,7 +31,18 @@ from urllib.parse import urlencode
 
 import pytest
 
-from machine import DASHBOARD, IMAGE, LOGS, PROXY, ROOT, TRACES, UPDATE, command
+from machine import (
+    CHARTS,
+    DASHBOARD,
+    IMAGE,
+    LOGS,
+    METRICS,
+    PROXY,
+    ROOT,
+    TRACES,
+    UPDATE,
+    command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -44,7 +55,6 @@ GUARDS = ROOT / "tests" / "guards"
 OK = 200
 BEFORE, AFTER = "Made before the update", "Made after the update"
 NAMES = ("one", "two", "three")  # the sessions'
-FEATURE = "--enable-feature=created-timestamp-zero-ingestion"
 HOUR, DAY = 3600, 86400
 ENDED = {"yesterday": DAY, "long ago": 300 * DAY}  # sessions that send no more, and their age
 # How old some spans are when they are sent, so that there are days to compare
@@ -224,8 +234,9 @@ PublishPort={self.grafana}:3000
 PublishPort={self.otlp}:4318
 Volume={self.folder / name}:/otel-lgtm/{name}:ro,Z
 Volume={self.volume}:/data
-Environment="PROMETHEUS_EXTRA_ARGS={FEATURE} --storage.tsdb.retention.time=1y"
+{METRICS}
 {LOGS}
+{CHARTS}
 
 [Service]
 Restart=on-failure

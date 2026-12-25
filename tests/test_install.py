@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from machine import ROOT
+from machine import EXAMPLES, ROOT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -157,3 +157,15 @@ def test_wrong_usage(clone: Clone, args: list[str]) -> None:
     result = clone.install(*args)
     assert (result.returncode, clone.installed.exists()) == (2, False)
     assert "usage: tools/install.sh [-n] [-f]" in result.stderr
+
+
+def test_example_units_run_what_is_installed(clone: Clone, tmp_path: Path) -> None:
+    """The real systemd takes them, and finds the script where the installer has put it."""
+    units = sorted(EXAMPLES.glob("otel-lgtm-update-check.*"))
+    argv = ("systemd-analyze", "--user", "verify")
+    runtime = {"XDG_RUNTIME_DIR": str(tmp_path)}
+    before = clone.machine.run(*argv, *units, **runtime)
+    assert "otel-lgtm-update-check is not executable: No such file" in before.stderr
+    assert clone.install().returncode == 0
+    after = clone.machine.run(*argv, *units, **runtime)
+    assert (after.returncode, after.stdout, after.stderr) == (0, "", "")

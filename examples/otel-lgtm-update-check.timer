@@ -1,0 +1,13 @@
+# Runs the update check every day. It belongs in ~/.config/systemd/user/, with the service beside it.
+
+[Unit]
+Description=Look for a newer grafana/otel-lgtm every day
+
+[Timer]
+OnCalendar=daily
+# Not everyone at midnight, and at the next login if the machine was off then
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
