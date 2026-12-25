@@ -15,12 +15,10 @@ Claude Code sessions keep sending to it, probably this one too.
 - Ask before you run `otel-lgtm-update` without `--dry-run`, stop or restart `otel-lgtm.service`, or
   change anything in `~/.local/bin`, `~/.config/containers/systemd`, the `lgtm-data` volume, the
   otel-lgtm images or `~/.local/share/otel-lgtm-backups`.
-- Until problem 1 in docs/todo.md is fixed, nobody should run it without `--dry-run` for the release
-  that is already pinned: that deletes the way back to the previous one.
-- What runs is the copy in `~/.local/bin`, not `bin/`. This prints nothing when the two are the same:
-  `for f in bin/*; do cmp "$f" ~/.local/"$f"; done`
-- The tests run the scripts on a made-up machine, so they never touch the stack. What they can't
-  show needs a throwaway stack with its own names, ports and volume, as in docs/tests-as-run.md.
+- What runs is the copy in `~/.local/bin`, not `bin/`. `tools/install.sh -n` shows how they differ.
+- The tests run the scripts on a made-up machine, so they never touch the stack. After a change to
+  what `otel-lgtm-update` does to a stack, also run `uv run pytest -m rehearsal`: it updates and
+  rolls back throwaway stacks with their own names, ports and volumes, in about 3 minutes.
 
 ## This repository is going to be public
 

@@ -21,9 +21,9 @@ and reviewed the rest of that script. What is done since then says so, with its 
    days, so each will grow. The updater still keeps all of that, three times.
 8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it.
    It gets a link to this repository once that is public.
-9. **Traces at a restart:** each one loses the traces of up to half a minute before it. A flag for
-   Tempo would keep them, but can keep the stack down after a rollback: see "What a restart loses" in
-   docs/notes.md. Is it all right to leave that as it is?
+9. **Traces at a restart:** settled on 2026-12-25. Each one loses the traces of up to half a minute
+   before it, and that stays so: the flag for Tempo that would keep them can keep the stack down after
+   a rollback. See "What a restart loses" in docs/notes.md.
 10. **Metrics:** Prometheus keeps 15 days, its default, while Tempo keeps a year and Loki everything.
     Is that intended? Some of the dashboard's charts cannot go back further.
 
@@ -39,8 +39,8 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 
 ### Problems in the updater, most serious first
 
-"Fixed" means in `bin/`. The copy in `~/.local/bin` has these problems until `tools/install.sh`
-replaces it; `tools/install.sh -n` shows whether it still does.
+"Fixed" means in `bin/`. A copy in `~/.local/bin` has a problem until `tools/install.sh` replaces it;
+`tools/install.sh -n` shows whether that is still to be done.
 
 - [x] **1. Running it again for the pinned release deleted the way back.** That happened after an
       update that failed its checks, or to apply a changed setting: `stale` (line 142) spared only
@@ -74,10 +74,10 @@ replaces it; `tools/install.sh -n` shows whether it still does.
 
 ### The rest
 
-- [x] Turn the throwaway stack in docs/tests-as-run.md into a script, then delete that file. Since
-      2026-12-24 `uv run pytest -m rehearsal` updates and rolls back two such stacks, with made-up
-      telemetry (tests/test_rehearsal.py), and the dry runs are tests (tests/test_update.py). The
-      file is still there: whether it goes is for the owner to say.
+- [x] Turn the throwaway stack of 2026-12-22, whose commands were kept in a file here, into a script.
+      Since 2026-12-24 `uv run pytest -m rehearsal` updates and rolls back two such stacks, with
+      made-up telemetry (tests/test_rehearsal.py), and the dry runs of then are tests
+      (tests/test_update.py). So that file is gone since 2026-12-25.
 - [x] Write a test for each problem above together with its fix.
 - [x] Review `otel-lgtm-update-check`. Done on 2026-12-24: it missed some of upstream's ways to mark
       a security fix, and promised a longer gap than there is.

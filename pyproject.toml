@@ -72,8 +72,6 @@ enable_error_code = [
 enable = ["ALL"]
 flavor = "gfm"
 line-length = 100
-# A record of commands typed by hand, which goes once tests replace them (docs/todo.md)
-exclude = ["docs/tests-as-run.md"]
 MD051.ignore-case = false           # an anchor in the wrong case may lead nowhere
 MD052.shortcut-syntax = true        # a [reference] with no definition
 MD063.style = "sentence-case"
