@@ -13,12 +13,14 @@ markers = ["rehearsal: on throwaway stacks under the real Podman and systemd, fo
 
 [dependency-groups]
 dev = [
+    "actionlint-py>=1.7.12.25",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
     "rumdl>=0.4.3",
     "shellcheck-py>=0.12.0.1",
     "shfmt-py>=4.3.0",
+    "zizmor>=1.33.1",
 ]
 
 # The linters, with the rules of claude-statusline: every stable rule is on, and each

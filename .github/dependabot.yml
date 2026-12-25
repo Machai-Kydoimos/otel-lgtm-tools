@@ -1,0 +1,28 @@
+version: 2
+updates:
+  # What the repository depends on: the actions that ci.yml pins to full commit SHAs, and the
+  # test tools and linters that uv.lock pins. Nothing here ships: the scripts are Bash and use
+  # what the system has, so these updates keep CI current rather than patch a running program.
+  #
+  # Weekly, early on Monday, and only versions at least a week old: by then a broken or hijacked
+  # release has usually been found. Each PR runs CI once. Dependabot's alerts and security
+  # updates are switched on in the repository's settings and wait for neither.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Prague
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Prague
+    cooldown:
+      default-days: 7

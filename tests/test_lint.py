@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """The linters over the whole repository, with the rules that pyproject.toml sets.
 
-As tests they run wherever the tests do, at the versions that uv.lock pins.
+As tests they run wherever the tests do, CI included, at the versions that uv.lock pins.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ LINTERS: dict[str, tuple[str | Path, ...]] = {
     "ruff format": ("ruff", "format", "--check"),
     "mypy": ("mypy",),
     "rumdl": ("rumdl", "check", "--deny-config-warnings"),
+    "actionlint": ("actionlint",),  # it runs ShellCheck too, on the workflow's own scripts
+    "zizmor": ("zizmor", "--offline", "--quiet", "--persona=auditor", ".github"),
 }
 
 

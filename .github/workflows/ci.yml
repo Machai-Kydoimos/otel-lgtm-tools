@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A push to a pull request cancels the run it replaces; each commit on main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Linters and tests
+    runs-on: ubuntu-latest
+    # A run takes about two minutes, so a hung one should not take more than this.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The scripts run on the runner's own tools, which differ from those of a Fedora desktop,
+      # and its quadlet reads the container files. Their versions go in the log for when a test
+      # fails here and not there.
+      - name: Tool versions
+        run: |
+          bash --version | head -1
+          podman --version
+          systemctl --version | head -1
+          jq --version
+          sqlite3 --version
+          curl --version | head -1
+          awk -W version 2>&1 | head -1
+      # pytest and the linters it runs (tests/test_lint.py) come from uv.lock, so this runs the
+      # versions that a local `uv run pytest` does.
+      - run: uv sync --locked
+      - run: uv run pytest -v
