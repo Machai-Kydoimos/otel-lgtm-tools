@@ -1,0 +1,65 @@
+name: Rehearsal
+
+# otel-lgtm-update on real stacks, made for this and thrown away: from the newest release of the
+# image but one to the newest, and back (tests/test_rehearsal.py). It runs every week, so that a
+# release which the updater can't handle is noticed before anybody updates to it, and for a pull
+# request that changes what it tests. No merge waits for it.
+#
+# It is not a job in ci.yml, because GitHub disables a workflow that has a schedule after 60 days
+# without activity in the repository, for every trigger, and ci.yml's checks are required.
+
+on:
+  schedule:
+    # Saturday 05:17 UTC, since upstream's releases come on Fridays. GitHub starts runs set for
+    # the full hour late.
+    - cron: "17 5 * * 6"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rehearsal.yml
+      - bin/otel-lgtm-update
+      - dashboards/claude-code-usage.json
+      - examples/otel-lgtm.container
+      - tests/guards/*
+      - tests/machine.py
+      - tests/test_rehearsal.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    name: Update and rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # Without cosign, the updater leaves out the check of the image's signature
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The runner has the rest: Podman with Quadlet, and a systemd of its user's own
+      - name: Tool versions
+        run: |
+          podman --version
+          systemctl --version | head -1
+          systemctl --user is-system-running
+          cosign version | grep GitVersion
+      - name: Pull the two newest releases of the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/grafana/docker-otel-lgtm/releases --jq '
+            [.[] | select(.draft or .prerelease | not) | .tag_name | ltrimstr("v")][:2][] |
+            "docker.io/grafana/otel-lgtm:\(.)"' | tee "$RUNNER_TEMP/releases"
+          xargs podman pull -q < "$RUNNER_TEMP/releases"
+      - run: uv sync --locked
+      - run: uv run pytest -v -m rehearsal --basetemp="$RUNNER_TEMP/rehearsal"
+      - name: Show what the updater said
+        if: ${{ !cancelled() }}
+        run: tail -n +1 "$RUNNER_TEMP"/rehearsal/*/log

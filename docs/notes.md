@@ -191,6 +191,8 @@ The live stack keeps a year of traces since 2026-12-22, and a year of metrics si
 - `uv run pytest -m rehearsal` updates throwaway stacks from 0.43.0 to 0.44.0 and goes back, once with
   `--rollback` and once with the commands that its dry run prints. On 2026-12-25 data, dashboards and
   retention were all there each time.
+- GitHub's runner can do that as it is: its user has a running systemd, and Podman is set up (tested
+  on Ubuntu 26.04 on 2026-12-27). It takes 3 minutes there, and 1 to pull both releases.
 - A made-up release whose `prometheus.yaml` keeps 15 days was refused before anything changed. With
   that check switched off, a session of 300 days ago was gone after the restart, `otel-lgtm-update`
   said so, and it was back after `--rollback` and the command that it prints for the backup (tested

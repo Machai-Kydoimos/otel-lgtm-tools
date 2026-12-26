@@ -99,8 +99,9 @@ Line numbers are those of `bin/otel-lgtm-update` in commit fc58886.
 - [x] Set up CI, with claude-statusline as the model: actions pinned by commit, and read-only
       permissions. Done on 2026-12-25. The tests pass in a container with the Ubuntu 26.04 and the
       Podman 5.7.0 of GitHub's runner.
-- [ ] After the first push, see that CI passes on GitHub too. Find out whether its runner can run the
-      rehearsal.
+- [x] After the first push, see that CI passes on GitHub too. Find out whether its runner can run the
+      rehearsal. CI passed with the first push, on 2026-12-25. The runner can, as was found out on
+      2026-12-27, and a workflow does so every Saturday, with the two newest releases of the image.
 - [x] Write a full README: requirements, a setup example (question 5), installing, importing the
       dashboard. Done on 2026-12-25. The example is in `examples/`, and the tests run on its settings.
 - [x] Before the first push, look through the whole history for private data, and split the commit
