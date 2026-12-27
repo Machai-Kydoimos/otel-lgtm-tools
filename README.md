@@ -152,6 +152,10 @@ Metrics, logs and traces all stay. It goes back one release, not further.
 
 `otel-lgtm-update --help` explains each step in detail.
 
+Every Saturday, [a workflow][rehearsal] rehearses the update to the newest release, and the way back,
+on throwaway stacks with the example's settings. So it shows whether a new release works with these
+tools before you update to it.
+
 ## The daily check
 
 `otel-lgtm-update-check` compares the release in your container file with the newest one, and the
@@ -274,6 +278,7 @@ costs, session counts and folder names in it, so take out what is private first.
 [license-badge]: https://img.shields.io/github/license/Machai-Kydoimos/otel-lgtm-tools
 [linters]: CONTRIBUTING.md#linters
 [mypy-badge]: https://www.mypy-lang.org/static/mypy_badge.svg
+[rehearsal]: https://github.com/Machai-Kydoimos/otel-lgtm-tools/actions/workflows/rehearsal.yml
 [ruff-badge]: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
 [rumdl-badge]: https://img.shields.io/badge/rumdl-checked-2A6DB2?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRjA0QjUwIiBzdHJva2Utd2lkdGg9IjEwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yNyA4IDE1IDU2Ii8%2BPHBhdGggZD0iTTQ4IDggMzYgNTYiLz48cGF0aCBkPSJNMTAgMjVoNDQiLz48cGF0aCBkPSJNNyA0M2g0NCIvPjwvZz48L3N2Zz4%3D
 [shellcheck-badge]: https://img.shields.io/badge/ShellCheck-checked-4EAA25?logo=gnubash&logoColor=white

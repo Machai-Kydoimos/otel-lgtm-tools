@@ -47,7 +47,8 @@ whatever does not belong to the throwaway stack. It needs two releases of the im
 it:
 
 - after a change to what `otel-lgtm-update` does to a stack, to the example, or to the dashboard;
-- before you update your own stack: pull the new release first, and the rehearsal goes to that.
+- before you update your own stack, if [GitHub](#ci-and-dependabot) has not rehearsed the new release
+  yet: pull that first, and the rehearsal goes to it.
 
 ### Linters
 
@@ -83,7 +84,12 @@ wrong for one line, say why on that line.
 CI (`.github/workflows/ci.yml`) runs `uv run pytest` on every push to `main` and on every pull
 request, twice: on GitHub's newest Ubuntu, and in a container with Debian 13, whose Bash 5.2 and
 Podman 5.4 are the oldest that the README names. A new push to a pull request cancels the run that it
-replaces. The rehearsal is not part of it.
+replaces.
+
+The rehearsal has a workflow of its own (`.github/workflows/rehearsal.yml`), on the two newest
+releases of the image. It runs every Saturday, since upstream's releases come on Fridays, and for a
+pull request that changes what it tests. No merge waits for it. If a weekly run fails, GitHub mails
+whoever last changed its schedule.
 
 Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to `uv.lock` every
 Monday morning, each tested by CI. It leaves out versions less than a week old, by when a broken or
