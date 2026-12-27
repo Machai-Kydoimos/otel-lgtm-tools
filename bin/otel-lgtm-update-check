@@ -6,6 +6,9 @@
 # notification per new finding. Run daily by
 # ~/.config/systemd/user/otel-lgtm-update-check.timer.
 #
+# Usage: otel-lgtm-update-check          check now, and print the result too
+#        otel-lgtm-update-check --help   print this description
+#
 # Notice: ${XDG_CACHE_HOME:-~/.cache}/otel-lgtm-updates/notice, one line
 # "<level>|<short text>|<detail>":
 #   security  the newest otel-lgtm bundles security fixes yours lacks: move the pin
@@ -49,6 +52,18 @@ declare -A REPO=(
 	[tempo]=grafana/tempo
 	[pyroscope]=grafana/pyroscope
 )
+
+if [ "$#" -gt 0 ]; then
+	case $1 in
+	-h | --help)
+		sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+		exit 0
+		;;
+	*)
+		echo "usage: otel-lgtm-update-check [--help]" >&2; exit 2
+		;;
+	esac
+fi
 
 # GitHub REST API. Unauthenticated allows 60 requests an hour; a run makes 6.
 gh_api() {

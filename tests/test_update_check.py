@@ -234,3 +234,24 @@ def test_every_component_is_asked_about(machine: Machine) -> None:
     notice(machine)
     asked = {url.partition("?")[0] for url in machine.web.asked if "per_page" in url}
     assert asked == {f"{GITHUB}/{REPOSITORIES[name]}/releases" for name in COMPONENTS}
+
+
+@pytest.mark.parametrize("option", ["-h", "--help"])
+def test_help_is_the_header(machine: Machine, option: str) -> None:
+    """It prints the script's own description, up to its last line, and checks nothing."""
+    upstream(machine, "0.44.0")
+    result = machine.check(option)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.startswith("otel-lgtm-update-check — is a newer")
+    assert result.stdout.endswith("(748 assets each) for nothing.\n")
+    assert not machine.web.asked
+
+
+@pytest.mark.parametrize("argument", ["--now", "0.44.0"])
+def test_wrong_arguments(machine: Machine, argument: str) -> None:
+    """What it doesn't know it refuses, instead of ignoring it, and it checks nothing."""
+    upstream(machine, "0.44.0")
+    result = machine.check(argument)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith("usage: otel-lgtm-update-check")
+    assert not machine.web.asked
