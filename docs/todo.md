@@ -20,8 +20,8 @@ and reviewed the rest of that script. What is done since then says so, with its 
 7. **Backups:** settled on 2026-12-24. They include Tempo's traces, now kept for a year instead of 14
    days, so each will grow; so will the metrics (question 10). The updater still keeps all of that,
    three times.
-8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it.
-   It gets a link to this repository once that is public.
+8. **claude-statusline:** settled on 2026-12-24. Its README says that no update checker ships with it,
+   and has linked to this repository since 2026-12-27.
 9. **Traces at a restart:** settled on 2026-12-25. Each one loses the traces of up to half a minute
    before it, and that stays so: the flag for Tempo that would keep them can keep the stack down after
    a rollback. See "What a restart loses" in docs/notes.md.
