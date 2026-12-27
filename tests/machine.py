@@ -421,6 +421,6 @@ class Machine:
         (self.fake / "hanging").unlink()
         return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
-    def check(self, **env: str) -> Result:
+    def check(self, *args: str, **env: str) -> Result:
         """Run otel-lgtm-update-check."""
-        return self.run(ROOT / "bin/otel-lgtm-update-check", **env)
+        return self.run(ROOT / "bin/otel-lgtm-update-check", *args, **env)

@@ -181,6 +181,7 @@ cat ~/.cache/otel-lgtm-updates/notice
 
 It recognizes a security fix by what the release notes say, so it misses one whose notes don't
 mention it. The OpenTelemetry Collector is not checked at all, because its notes don't name them.
+`otel-lgtm-update-check --help` explains that in detail.
 
 ## The dashboard
 
